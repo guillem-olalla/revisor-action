@@ -1,0 +1,93 @@
+# Revisor de PRs: referencias rotas, patrones prohibidos, binarios fuera de
+# sitio y archivos ilegibles. Informativo: comenta y nunca hace fallar al job.
+#
+# La logica vive aqui (revisor.py). Cada repo solo pone su revisor/config.json
+# y un workflow que llama a esta action por tag.
+name: revisor
+description: Revisor de PRs informativo. Comenta el veredicto en el PR y nunca bloquea el merge.
+
+inputs:
+  github-token:
+    description: Token para comentar en el PR. Pasa secrets.GITHUB_TOKEN con permiso pull-requests write.
+    required: true
+  config:
+    description: Ruta de la config del repo, relativa a su raiz.
+    required: false
+    default: revisor/config.json
+
+runs:
+  using: composite
+  steps:
+    # Necesita el checkout del repo con fetch-depth 0: sin historia completa no
+    # hay merge-base, y entonces compara contra la punta de la base.
+    # Los datos del evento entran por env, no interpolados en el script: una
+    # rama puede llamarse cualquier cosa y ${{ }} dentro de run: la ejecutaria.
+    - name: Archivos que cambia el PR respecto a la base
+      shell: bash
+      continue-on-error: true
+      env:
+        PR_NUM: ${{ github.event.pull_request.number }}
+        HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/revisor"
+        cambios="$RUNNER_TEMP/revisor/cambios.txt"
+        echo "PR #${PR_NUM}: ${HEAD_REF} -> ${BASE_REF}"
+        echo "base ${BASE_SHA}"
+        echo "head ${HEAD_SHA}"
+        echo
+
+        # El diff se calcula desde el merge-base, no desde la punta de la base:
+        # asi solo salen los archivos del PR y no los que main haya avanzado.
+        base=$(git merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || echo "$BASE_SHA")
+        echo "merge-base ${base}"
+        echo
+
+        echo "--- archivos (estado + ruta) ---"
+        git diff --name-status "$base" "$HEAD_SHA" || echo "(git diff no ha podido comparar)"
+        echo
+
+        # Para revisar solo interesan los que siguen existiendo: A(dded),
+        # C(opied), M(odified), R(enamed). Un borrado no se puede leer.
+        git diff --name-only --diff-filter=ACMR "$base" "$HEAD_SHA" > "$cambios" 2>/dev/null || : > "$cambios"
+
+        echo "--- recuento ---"
+        echo "archivos cambiados: $(git diff --name-only "$base" "$HEAD_SHA" 2>/dev/null | wc -l)"
+        echo "revisables:         $(wc -l < "$cambios")"
+
+    # El revisor se revisa a si mismo antes de opinar sobre el PR. Si su propia
+    # heuristica esta rota, se ve aqui y no en un comentario con ruido.
+    - name: Gate test del revisor
+      shell: bash
+      continue-on-error: true
+      run: python3 "$GITHUB_ACTION_PATH/test_revisor.py"
+
+    - name: Comprobaciones
+      shell: bash
+      continue-on-error: true
+      env:
+        CONFIG: ${{ inputs.config }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/revisor.py" \
+          --raiz "$GITHUB_WORKSPACE" \
+          --cambios "$RUNNER_TEMP/revisor/cambios.txt" \
+          --config "$CONFIG" \
+          --salida "$RUNNER_TEMP/revisor/comentario.md"
+        echo "--- comentario que se va a publicar ---"
+        cat "$RUNNER_TEMP/revisor/comentario.md"
+
+    - name: Comentar el veredicto en el PR
+      shell: bash
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_NUM: ${{ github.event.pull_request.number }}
+      run: |
+        comentario="$RUNNER_TEMP/revisor/comentario.md"
+        if [ -s "$comentario" ]; then
+          gh pr comment "$PR_NUM" --repo "$GITHUB_REPOSITORY" --body-file "$comentario"
+        else
+          echo "no hay comentario que publicar"
+        fi

@@ -1,0 +1,21 @@
+# Gate test de la propia action. Aqui SI falla el job si el test falla: esto
+# protege el codigo antes de etiquetar una version que usan cinco repos.
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: Gate test del revisor
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: test_revisor.py
+        run: python3 test_revisor.py
