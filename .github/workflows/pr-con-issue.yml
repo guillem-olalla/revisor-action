@@ -1,0 +1,24 @@
+# Workflow reutilizable del check "PR con issue" (guillem-olalla/AI-Brain#55, paso 1.3).
+# Cada repo del manifiesto lo llama por tag desde su .github/workflows/pr-con-issue.yml.
+# El nombre del check en GitHub es "<job del consumidor> / validar"; con el job del ejemplo
+# del README, "pr-con-issue / validar". Ese es el nombre que pide el ruleset.
+name: pr-con-issue
+
+on:
+  workflow_call:
+    secrets:
+      issues-token:
+        description: Token con lectura de las issues de guillem-olalla/AI-Brain (fuera de AI-Brain).
+        required: false
+
+jobs:
+  validar:
+    name: validar
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # El tag de la action va con el de este workflow: al publicar v3, se cambian los dos.
+      - uses: guillem-olalla/revisor-action/pr-con-issue@v2
+        with:
+          github-token: ${{ github.token }}
+          issues-token: ${{ secrets.issues-token }}

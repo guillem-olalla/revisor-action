@@ -1,0 +1,28 @@
+# Check "PR con issue" (guillem-olalla/AI-Brain#55). A diferencia del revisor, este SI hace
+# fallar al job: es la puerta del paso 1.3. Se usa desde el workflow reutilizable
+# .github/workflows/pr-con-issue.yml de este repo, no directamente.
+#
+# La logica vive en ../pr_con_issue.py (con su gate test test_pr_con_issue.py).
+name: pr-con-issue
+description: Falla si el PR no cita una issue de guillem-olalla/AI-Brain que exista o si un commit no lleva Issue, Actor y Sesion.
+
+inputs:
+  github-token:
+    description: Token para leer los commits del PR. secrets.GITHUB_TOKEN con pull-requests read.
+    required: true
+  issues-token:
+    description: Token con lectura de las issues de AI-Brain. Fuera de AI-Brain es obligatorio para comprobar que la issue existe.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # Los datos del PR se leen del evento (GITHUB_EVENT_PATH) dentro del script, nunca
+    # interpolados con ${{ }} en run: un titulo o un cuerpo pueden contener cualquier cosa.
+    - name: PR con issue y trailers
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        ISSUES_TOKEN: ${{ inputs.issues-token }}
+      run: python3 "$GITHUB_ACTION_PATH/../pr_con_issue.py"
