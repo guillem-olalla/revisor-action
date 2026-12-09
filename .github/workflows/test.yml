@@ -19,3 +19,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: test_revisor.py
         run: python3 test_revisor.py
+      - name: test_pr_con_issue.py
+        run: python3 test_pr_con_issue.py
+
+  # El check de la AI-Brain#55 tambien se prueba en Windows: es la gramatica que escribe el hook
+  # prepare-commit-msg de claude-harness, que corre en el portatil.
+  gate-windows:
+    name: Gate test de pr_con_issue (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: test_pr_con_issue.py
+        run: python test_pr_con_issue.py

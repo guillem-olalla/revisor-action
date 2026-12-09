@@ -1,0 +1,16 @@
+# Este repo tambien pasa el check «PR con issue» (guillem-olalla/AI-Brain#55). Llama al
+# reutilizable de la propia rama, asi que un PR que lo cambie se prueba a si mismo. La action que
+# usa va por tag (@v2): hasta que exista el tag, este check falla.
+name: pr-con-issue-propio
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  pr-con-issue:
+    uses: ./.github/workflows/pr-con-issue.yml

@@ -96,6 +96,56 @@ Todas las claves estan documentadas con notas `_nota_*` dentro de cada `config.j
 | `carpetas_vigiladas` | Carpetas donde solo entran ciertas extensiones de binario. Opcional. |
 | `extensiones_binarias` | Extensiones que no se leen como texto. |
 
+## Check "PR con issue" (AI-Brain#55)
+
+Distinto del revisor: este **sí falla**. Es la puerta del paso 1.3 de la F1 (guillem-olalla/AI-Brain#55).
+
+**Falla si:**
+- el PR no cita una issue de AI-Brain como `guillem-olalla/AI-Brain#n`, en el título o en el cuerpo (en el propio AI-Brain vale también `#n`);
+- algún commit del PR que no sea de merge no lleva `Issue`, `Actor` y `Sesion` con esta gramática:
+
+| Trailer | Gramática |
+|---|---|
+| `Issue` | `^guillem-olalla/AI-Brain#[1-9][0-9]*$` |
+| `Actor` | `^(persona/[A-Za-z0-9-]{1,39}\|agente/[a-z0-9][a-z0-9-]{0,62} \([A-Za-z0-9-]{1,39}\))$` |
+| `Sesion` | `^(claude-code\|opencode\|codex\|antigravity\|actions\|mcp\|manual)/[A-Za-z0-9._:/-]{1,200}$` |
+
+**Que la issue exista y esté abierta: desde la S2.** Decisión del 2026-12-09:
+- Hasta entonces el check valida solo el **formato** de la cita y de los trailers, y el resumen del job dice que la issue no se ha comprobado.
+- La comprobación (issue citada y las de los trailers `Issue`: existe, no es un PR y está abierta) ya está escrita y probada en `pr_con_issue.py`.
+- Se activa cuando el reutilizable genere el token de la GitHub App (AI-Brain#23) y lo pase en el input `issues-token` de la action.
+- No se usa ningún secreto de los repos consumidores.
+
+Los trailers se leen en los párrafos finales del mensaje, aunque haya una línea en blanco antes de `Co-Authored-By`.
+
+**Piezas:**
+- `pr_con_issue.py`: la lógica, en funciones puras, con su gate test `test_pr_con_issue.py`, que corre en Linux y Windows;
+- `pr-con-issue/action.yml`: la composite action;
+- `.github/workflows/pr-con-issue.yml`: el workflow reutilizable.
+
+Uso en cada repo, en `.github/workflows/pr-con-issue.yml`:
+
+```yaml
+name: pr-con-issue
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+
+jobs:
+  pr-con-issue:
+    uses: guillem-olalla/revisor-action/.github/workflows/pr-con-issue.yml@v2
+```
+
+El check sale en GitHub como **`pr-con-issue / validar`**.
+
+**Repos públicos.** Igual que el revisor, un repo público no puede usar un workflow de este repo mientras sea privado. En `atlas` y `guillem-olalla.github.io` el check solo funciona cuando este repo sea público. Hasta entonces, **no** se pone como obligatorio en sus rulesets: si se exigiera un check que nunca llega, ningún PR podría fusionarse.
+
 ## Versionado
 
 - Los consumidores fijan un tag (`@v1`), nunca `@main`.
@@ -105,7 +155,8 @@ Todas las claves estan documentadas con notas `_nota_*` dentro de cada `config.j
 ## Desarrollo
 
 ```bash
-python3 test_revisor.py   # gate test: determinista, sin red, menos de 1 s
+python3 test_revisor.py       # gate test: determinista, sin red, menos de 1 s
+python3 test_pr_con_issue.py  # gate test del check de la AI-Brain#55
 ```
 
 `test.yml` corre el mismo test en cada push y PR a `main`, y ahi si falla el job.
