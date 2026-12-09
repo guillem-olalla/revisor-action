@@ -29,8 +29,8 @@ def commit(mensaje, sha="a" * 40, padres=1):
     return {"sha": sha, "mensaje": mensaje, "padres": padres}
 
 
-def existe_todas(n):
-    return True
+def abiertas(n):
+    return "abierta"
 
 
 class Citas(unittest.TestCase):
@@ -101,21 +101,32 @@ class Commits(unittest.TestCase):
 class Validar(unittest.TestCase):
     def test_todo_bien(self):
         self.assertEqual(validar("x", "Refs guillem-olalla/AI-Brain#55", "guillem-olalla/mcp-brain",
-                                 [commit(BIEN)], existe_todas), [])
+                                 [commit(BIEN)], abiertas), [])
+
+    def test_sin_token_solo_formato(self):
+        # Hasta la S2 (#23) no hay token: no se pregunta por la issue, solo el formato cuenta.
+        self.assertEqual(validar("x", "guillem-olalla/AI-Brain#9999", "guillem-olalla/atlas",
+                                 [commit(BIEN)]), [])
+        self.assertTrue(validar("x", "", "guillem-olalla/atlas", [commit(BIEN)]))
 
     def test_sin_cita_falla(self):
-        errores = validar("x", "sin nada", "guillem-olalla/mcp-brain", [commit(BIEN)], existe_todas)
+        errores = validar("x", "sin nada", "guillem-olalla/mcp-brain", [commit(BIEN)], abiertas)
         self.assertTrue(any("no cita ninguna issue" in e for e in errores))
 
     def test_issue_inexistente_falla(self):
         errores = validar("x", "guillem-olalla/AI-Brain#9999", "guillem-olalla/atlas", [commit(BIEN)],
-                          lambda n: n != 9999)
+                          lambda n: "no existe" if n == 9999 else "abierta")
         self.assertIn("la issue guillem-olalla/AI-Brain#9999 no existe (o es un PR)", errores)
+
+    def test_issue_cerrada_falla(self):
+        errores = validar("x", "guillem-olalla/AI-Brain#7", "guillem-olalla/atlas", [commit(BIEN)],
+                          lambda n: "cerrada" if n == 7 else "abierta")
+        self.assertEqual(errores, ["la issue guillem-olalla/AI-Brain#7 está cerrada"])
 
     def test_issue_del_trailer_tambien_se_comprueba(self):
         errores = validar("x", "guillem-olalla/AI-Brain#1", "guillem-olalla/atlas", [commit(BIEN)],
-                          lambda n: n != 55)
-        self.assertIn("la issue guillem-olalla/AI-Brain#55 no existe (o es un PR)", errores)
+                          lambda n: "cerrada" if n == 55 else "abierta")
+        self.assertIn("la issue guillem-olalla/AI-Brain#55 está cerrada", errores)
 
     def test_sin_permiso_falla_con_motivo(self):
         errores = validar("x", "guillem-olalla/AI-Brain#55", "guillem-olalla/atlas", [commit(BIEN)],
@@ -125,17 +136,17 @@ class Validar(unittest.TestCase):
     def test_merge_se_salta(self):
         self.assertEqual(validar("x", "guillem-olalla/AI-Brain#55", "guillem-olalla/atlas",
                                  [commit(BIEN), commit("Merge branch 'main'", "b" * 40, padres=2)],
-                                 existe_todas), [])
+                                 abiertas), [])
 
     def test_un_commit_malo_entre_buenos(self):
         errores = validar("x", "guillem-olalla/AI-Brain#55", "guillem-olalla/atlas",
-                          [commit(BIEN), commit("Asunto\n\nsin trailers", "c" * 40)], existe_todas)
+                          [commit(BIEN), commit("Asunto\n\nsin trailers", "c" * 40)], abiertas)
         self.assertEqual(sorted(errores), ["ccccccc: falta el trailer Actor", "ccccccc: falta el trailer Issue",
                                            "ccccccc: falta el trailer Sesion"])
 
     def test_cita_en_el_titulo_vale(self):
         self.assertEqual(validar("Arreglo (guillem-olalla/AI-Brain#55)", "", "guillem-olalla/atlas",
-                                 [commit(BIEN)], existe_todas), [])
+                                 [commit(BIEN)], abiertas), [])
 
 
 if __name__ == "__main__":

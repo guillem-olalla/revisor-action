@@ -1,14 +1,18 @@
 """Check "PR con issue" (guillem-olalla/AI-Brain#55, paso 1.3 de la F1).
 
-Falla si el PR no cita una issue de AI-Brain como guillem-olalla/AI-Brain#n, si esa issue no
-existe, o si algún commit del PR (salvo los de merge) no lleva los trailers Issue, Actor y Sesion
-con la gramática aprobada. En el propio AI-Brain también vale citar #n a secas.
+Falla si el PR no cita una issue de AI-Brain como guillem-olalla/AI-Brain#n o si algún commit del
+PR (salvo los de merge) no lleva los trailers Issue, Actor y Sesion con la gramática aprobada. En el
+propio AI-Brain también vale citar #n a secas.
+
+Que la issue exista y esté abierta se comprueba solo si llega ISSUES_TOKEN: decisión de Guillem del
+2026-12-09, se activa en la S2 con el token de la GitHub App (AI-Brain#23). Hasta entonces el
+informe dice que no se ha comprobado.
 
 La lógica son funciones puras (validar, trailers, issues_citadas); main() solo lee el evento,
-pide los commits y comprueba las issues por la API de GitHub, con la librería estándar.
+pide los commits y, con token, el estado de las issues, con la librería estándar.
 
     python3 pr_con_issue.py        (en Actions: GITHUB_EVENT_PATH, GITHUB_REPOSITORY, GITHUB_TOKEN
-                                    y, fuera de AI-Brain, ISSUES_TOKEN con lectura de sus issues)
+                                    y, desde la S2, ISSUES_TOKEN)
 """
 import json
 import os
@@ -84,8 +88,9 @@ def issue_de_commit(mensaje):
     return int(m.group(1)) if m else None
 
 
-def validar(titulo, cuerpo, repo, commits, existe):
-    """commits: [{'sha', 'mensaje', 'padres'}]; existe(n) -> True, False o un texto de error.
+def validar(titulo, cuerpo, repo, commits, estado=None):
+    """commits: [{'sha', 'mensaje', 'padres'}]. estado(n) -> 'abierta', 'cerrada', 'no existe' o un
+    texto de error; None = no se comprueban las issues (hasta la S2).
     Devuelve la lista de errores; vacía = el check pasa."""
     errores = []
     citadas = issues_citadas(f"{titulo or ''}\n{cuerpo or ''}", repo)
@@ -100,12 +105,16 @@ def validar(titulo, cuerpo, repo, commits, existe):
         n = issue_de_commit(c["mensaje"])
         if n is not None:
             por_comprobar.add(n)
+    if estado is None:
+        return errores
     for n in sorted(por_comprobar):
-        estado = existe(n)
-        if estado is False:
+        e = estado(n)
+        if e == "cerrada":
+            errores.append(f"la issue guillem-olalla/AI-Brain#{n} está cerrada")
+        elif e == "no existe":
             errores.append(f"la issue guillem-olalla/AI-Brain#{n} no existe (o es un PR)")
-        elif estado is not True:
-            errores.append(f"no se ha podido comprobar guillem-olalla/AI-Brain#{n}: {estado}")
+        elif e != "abierta":
+            errores.append(f"no se ha podido comprobar guillem-olalla/AI-Brain#{n}: {e}")
     return errores
 
 
@@ -133,19 +142,18 @@ def commits_del_pr(api, repo, numero, token):
 def comprobador(api, token):
     cache = {}
 
-    def existe(n):
+    def estado(n):
         if n not in cache:
             try:
                 datos = pedir(f"{api}/repos/{AI_BRAIN}/issues/{n}", token)
-                cache[n] = "pull_request" not in datos
-            except urllib.error.HTTPError as e:
-                if e.code == 404:
-                    cache[n] = False
+                if "pull_request" in datos:
+                    cache[n] = "no existe"
                 else:
-                    cache[n] = (f"HTTP {e.code}; fuera de AI-Brain hace falta el secreto "
-                                "AIBRAIN_ISSUES_TOKEN con lectura de sus issues")
+                    cache[n] = "abierta" if datos.get("state") == "open" else "cerrada"
+            except urllib.error.HTTPError as e:
+                cache[n] = "no existe" if e.code == 404 else f"HTTP {e.code} con el token de issues"
         return cache[n]
-    return existe
+    return estado
 
 
 def main():
@@ -154,11 +162,15 @@ def main():
     repo = os.environ["GITHUB_REPOSITORY"]
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
     token = os.environ["GITHUB_TOKEN"]
-    token_issues = os.environ.get("ISSUES_TOKEN") or token
+    token_issues = os.environ.get("ISSUES_TOKEN")
     commits = commits_del_pr(api, repo, pr["number"], token)
-    errores = validar(pr.get("title"), pr.get("body"), repo, commits, comprobador(api, token_issues))
+    estado = comprobador(api, token_issues) if token_issues else None
+    errores = validar(pr.get("title"), pr.get("body"), repo, commits, estado)
     informe = [f"PR #{pr['number']} de {repo}: {len(commits)} commits revisados."]
     informe += [f"- {e}" for e in errores] or ["- todo en orden: issue citada y trailers Issue, Actor y Sesion"]
+    if estado is None:
+        informe.append("- que la issue exista y esté abierta: sin comprobar hasta la S2 "
+                       "(token de la GitHub App, guillem-olalla/AI-Brain#23)")
     texto = "\n".join(informe)
     print(texto)
     resumen = os.environ.get("GITHUB_STEP_SUMMARY")

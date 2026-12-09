@@ -2,14 +2,14 @@
 # Cada repo del manifiesto lo llama por tag desde su .github/workflows/pr-con-issue.yml.
 # El nombre del check en GitHub es "<job del consumidor> / validar"; con el job del ejemplo
 # del README, "pr-con-issue / validar". Ese es el nombre que pide el ruleset.
+#
+# Hasta la S2 valida solo el formato: la cita de la issue y los trailers. Que la issue exista y
+# este abierta se activa con el token de la GitHub App (AI-Brain#23): un paso que lo genere y lo
+# pase en issues-token. No usa ningun secreto de los repos consumidores.
 name: pr-con-issue
 
 on:
   workflow_call:
-    secrets:
-      issues-token:
-        description: Token con lectura de las issues de guillem-olalla/AI-Brain (fuera de AI-Brain).
-        required: false
 
 jobs:
   validar:
@@ -21,4 +21,3 @@ jobs:
       - uses: guillem-olalla/revisor-action/pr-con-issue@v2
         with:
           github-token: ${{ github.token }}
-          issues-token: ${{ secrets.issues-token }}

@@ -102,7 +102,6 @@ Distinto del revisor: este **sí falla**. Es la puerta del paso 1.3 de la F1 (gu
 
 **Falla si:**
 - el PR no cita una issue de AI-Brain como `guillem-olalla/AI-Brain#n`, en el título o en el cuerpo (en el propio AI-Brain vale también `#n`);
-- esa issue no existe, o es un PR;
 - algún commit del PR que no sea de merge no lleva `Issue`, `Actor` y `Sesion` con esta gramática:
 
 | Trailer | Gramática |
@@ -111,7 +110,13 @@ Distinto del revisor: este **sí falla**. Es la puerta del paso 1.3 de la F1 (gu
 | `Actor` | `^(persona/[A-Za-z0-9-]{1,39}\|agente/[a-z0-9][a-z0-9-]{0,62} \([A-Za-z0-9-]{1,39}\))$` |
 | `Sesion` | `^(claude-code\|opencode\|codex\|antigravity\|actions\|mcp\|manual)/[A-Za-z0-9._:/-]{1,200}$` |
 
-Las issues que salen en los trailers `Issue` también se comprueban. Los trailers se leen en los párrafos finales del mensaje, aunque haya una línea en blanco antes de `Co-Authored-By`.
+**Que la issue exista y esté abierta: desde la S2.** Decisión del 2026-12-09:
+- Hasta entonces el check valida solo el **formato** de la cita y de los trailers, y el resumen del job dice que la issue no se ha comprobado.
+- La comprobación (issue citada y las de los trailers `Issue`: existe, no es un PR y está abierta) ya está escrita y probada en `pr_con_issue.py`.
+- Se activa cuando el reutilizable genere el token de la GitHub App (AI-Brain#23) y lo pase en el input `issues-token` de la action.
+- No se usa ningún secreto de los repos consumidores.
+
+Los trailers se leen en los párrafos finales del mensaje, aunque haya una línea en blanco antes de `Co-Authored-By`.
 
 **Piezas:**
 - `pr_con_issue.py`: la lógica, en funciones puras, con su gate test `test_pr_con_issue.py`, que corre en Linux y Windows;
@@ -135,17 +140,9 @@ permissions:
 jobs:
   pr-con-issue:
     uses: guillem-olalla/revisor-action/.github/workflows/pr-con-issue.yml@v2
-    secrets:
-      issues-token: ${{ secrets.AIBRAIN_ISSUES_TOKEN }}
 ```
 
 El check sale en GitHub como **`pr-con-issue / validar`**.
-
-**El secreto `AIBRAIN_ISSUES_TOKEN`:**
-- Es un token de grano fino con lectura de issues de guillem-olalla/AI-Brain, guardado como secreto de Actions en cada repo que no es AI-Brain.
-- Sin él, el `GITHUB_TOKEN` del repo no puede leer las issues de otro repo privado, y el check falla diciéndolo.
-- En AI-Brain no hace falta: basta su `GITHUB_TOKEN` con `issues: read`.
-- Está en la lista de la rotación de tokens (AI-Brain#79).
 
 **Repos públicos.** Igual que el revisor, un repo público no puede usar un workflow de este repo mientras sea privado. En `atlas` y `guillem-olalla.github.io` el check solo funciona cuando este repo sea público. Hasta entonces, **no** se pone como obligatorio en sus rulesets: si se exigiera un check que nunca llega, ningún PR podría fusionarse.
 

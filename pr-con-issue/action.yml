@@ -11,7 +11,7 @@ inputs:
     description: Token para leer los commits del PR. secrets.GITHUB_TOKEN con pull-requests read.
     required: true
   issues-token:
-    description: Token con lectura de las issues de AI-Brain. Fuera de AI-Brain es obligatorio para comprobar que la issue existe.
+    description: Token con lectura de las issues de AI-Brain (desde la S2, el de la GitHub App de AI-Brain#23). Vacio = solo se valida el formato.
     required: false
     default: ""
 
