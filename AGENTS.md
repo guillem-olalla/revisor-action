@@ -1,0 +1,25 @@
+# AGENTS.md: revisor-action
+
+Dos piezas que usan los demás repos de Guillem fijadas por tag: el revisor informativo de PRs (composite action, `revisor.py`) y el check obligatorio `pr-con-issue / validar` (workflow reutilizable `.github/workflows/pr-con-issue.yml`, lógica en `pr_con_issue.py`). Un error aquí llega a todos los consumidores en cuanto suben de tag, y un check obligatorio roto bloquea los merges de los repos con ruleset.
+
+## Cómo se testea
+
+```bash
+python3 test_revisor.py
+python3 test_pr_con_issue.py
+```
+
+- Los dos son deterministas, sin red y de menos de 1 s.
+- CI: `test.yml` los corre en cada push y PR a `main` (`test_pr_con_issue.py` también en Windows), y `pr-con-issue-propio.yml` pasa el check sobre los PR de este repo.
+
+## Qué no se toca
+
+- **Un tag publicado no se mueve.** Los consumidores fijan `@v1` o `@v2`, nunca `@main`. Un cambio sale como tag nuevo cuando `test.yml` está verde en `main`, y cada consumidor sube de tag con su propio PR. Publicar un tag lo decide Guillem.
+- **El nombre del check** (`pr-con-issue / validar`): los rulesets lo exigen por nombre exacto. Cambiarlo deja los PR de esos repos esperando un check que no llega.
+- **El revisor nunca bloquea el merge:** comenta, y su job termina en success.
+- **Sin secretos en el workflow reutilizable.** La comprobación de que la issue existe y está abierta espera al token de la GitHub App (guillem-olalla/AI-Brain#23); hasta entonces solo se valida el formato.
+- El repo es público: nada de datos, IPs ni nombres de máquinas en el código, los tests ni los ejemplos.
+
+## Issues
+
+Las issues viven en guillem-olalla/AI-Brain: rama `<n>-slug` y trailers `Issue`, `Actor` y `Sesion` en cada commit. Las de este repo: guillem-olalla/AI-Brain#55 (check «PR con issue» y trailers), guillem-olalla/AI-Brain#15 (revisor y check del mapa como checks obligatorios) y guillem-olalla/AI-Brain#36 (repos públicos y escaneo del historial).
