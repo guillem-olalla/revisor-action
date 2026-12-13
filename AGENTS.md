@@ -8,10 +8,12 @@ Dos piezas que usan los demás repos de Guillem fijadas por tag: el revisor info
 python3 test_revisor.py
 python3 test_pr_con_issue.py
 python3 test_sin_registro.py
+python3 test_fusionador.py
 ```
 
-- Los tres son deterministas, sin red y de menos de 1 s.
+- Son deterministas, sin red y de menos de 1 s.
 - `sin_registro.py` es el núcleo del detector nocturno de cambios sin registrar (guillem-olalla/AI-Brain#60): usa la gramática de `pr_con_issue.py`, revisa commits y rulesets con respuestas de la API que se le pasan y nunca copia contenido a sus hallazgos. Todavía no lo ejecuta ningún workflow: eso espera a la GitHub App (guillem-olalla/AI-Brain#23).
+- `fusionador.py` decide la acción de cada pasada del fusionador en serie (guillem-olalla/AI-Brain#59): actualizar, esperar, rechazar con motivo o fusionar con el sha revisado, de un PR en un PR. Todavía no lo ejecuta ningún workflow: eso espera a la GitHub App (guillem-olalla/AI-Brain#23).
 - CI: `test.yml` los corre en cada push y PR a `main` (`test_pr_con_issue.py` también en Windows), y `pr-con-issue-propio.yml` pasa el check sobre los PR de este repo.
 
 ## Qué no se toca
@@ -24,4 +26,4 @@ python3 test_sin_registro.py
 
 ## Issues
 
-Las issues viven en guillem-olalla/AI-Brain: rama `<n>-slug` y trailers `Issue`, `Actor` y `Sesion` en cada commit. Las de este repo: guillem-olalla/AI-Brain#55 (check «PR con issue» y trailers), guillem-olalla/AI-Brain#60 (detector sin-registro), guillem-olalla/AI-Brain#15 (revisor y check del mapa como checks obligatorios) y guillem-olalla/AI-Brain#36 (repos públicos y escaneo del historial).
+Las issues viven en guillem-olalla/AI-Brain: rama `<n>-slug` y trailers `Issue`, `Actor` y `Sesion` en cada commit. Las de este repo: guillem-olalla/AI-Brain#55 (check «PR con issue» y trailers), guillem-olalla/AI-Brain#60 (detector sin-registro), guillem-olalla/AI-Brain#59 (fusionador en serie), guillem-olalla/AI-Brain#15 (revisor y check del mapa como checks obligatorios) y guillem-olalla/AI-Brain#36 (repos públicos y escaneo del historial).

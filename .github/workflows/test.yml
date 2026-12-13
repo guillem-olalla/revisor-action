@@ -23,6 +23,8 @@ jobs:
         run: python3 test_pr_con_issue.py
       - name: test_sin_registro.py
         run: python3 test_sin_registro.py
+      - name: test_fusionador.py
+        run: python3 test_fusionador.py
 
   # El check de la AI-Brain#55 tambien se prueba en Windows: es la gramatica que escribe el hook
   # prepare-commit-msg de claude-harness, que corre en el portatil.
