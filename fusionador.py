@@ -1,7 +1,8 @@
 """Fusionador en serie (guillem-olalla/AI-Brain#59, paso 1.14 de la F1): la decisión, sin red.
 
-Regla de fusión: ADR 2026-12-14-fusion-automatica-por-riesgo de AI-Brain (#125). Nadie pulsa «Merge»: la
-fusión la hace la fusión automática de GitHub con merge commit, y el fusionador solo ordena la cola.
+Regla de fusión: ADR 2026-12-14-fusion-automatica-por-riesgo de AI-Brain (#125), con el OK del riesgo alto del
+ADR 2026-12-14-identidad-de-agentes-y-ok-por-revision (#132). Nadie pulsa «Merge»: la fusión la hace la fusión
+automática de GitHub con merge commit, y el fusionador solo ordena la cola.
 
 Cada pasada decide una sola acción sobre la cola de PR marcados para fusionar (etiqueta `fusionar` por
 defecto), del más antiguo al más nuevo, y no pasa al siguiente mientras el primero no esté resuelto:
@@ -9,7 +10,8 @@ defecto), del más antiguo al más nuevo, y no pasa al siguiente mientras el pri
   - rechazar (con motivo, para comentarlo y quitar la etiqueta): un check obligatorio falla, hay conflicto
     con `main`, es borrador, va a otra rama o no cita una issue de AI-Brain que exista y esté abierta. Esa
     comprobación es del fusionador y del detector, no del check por PR (decisión del 2026-12-14, AI-Brain#55);
-  - un PR de riesgo alto sin el OK vigente (`ok_de`) no se toca y no bloquea la cola: sale en `en_espera`;
+  - un PR de riesgo alto sin el OK vigente (`ok_de`: un Approve de la cuenta de Guillem, que no es la del
+    autor, sobre el sha de cabeza) no se toca y no bloquea la cola: sale en `en_espera`;
   - actualizar: la rama no contiene el `main` de ahora. Se actualiza con la API y, como lo hace el token de
     una GitHub App y no el GITHUB_TOKEN, los checks vuelven a correr sobre el sha nuevo;
   - fusion_automatica: al día con `main` y sin checks obligatorios en rojo. Se activa la fusión automática
@@ -17,7 +19,8 @@ defecto), del más antiguo al más nuevo, y no pasa al siguiente mientras el pri
     la rama cambia entre medias, no fusiona algo sin revisar;
   - esperar: la fusión automática ya está activa y falta algún check, o no ha terminado.
 
-La cola de fusión de GitHub no se usa (cuerpo de la #59). `siguiente`, `riesgo_de` y `ok_de` son puras;
+La cola de fusión de GitHub no se usa (cuerpo de la #59). `siguiente`, `riesgo_de`, `riesgo_de_issue` y `ok_de`
+son puras;
 `pr_de_api` traduce las respuestas REST. El workflow que lo ejecuta espera a la App (AI-Brain#23).
 """
 import re
@@ -39,6 +42,26 @@ def riesgo_del_cuerpo(cuerpo):
     return m.group(1).lower() if m else None
 
 
+def riesgo_de_issue(cuerpo, eventos, quien_baja):
+    """El riesgo de una issue, que solo baja quien está en `quien_baja` (AI-Brain#132, punto 3).
+
+    Es el más alto entre el «Riesgo» de su cuerpo y las etiquetas `riesgo:*` que ha tenido. Una etiqueta quitada
+    deja de contar solo si la quitó una cuenta de `quien_baja`: un agente puede subir el riesgo, no bajarlo.
+    eventos: GET /repos/{r}/issues/{n}/events, de el más antiguo al más nuevo. None si no hay ningún riesgo."""
+    etiquetas = set()
+    for e in eventos:
+        nombre = (e.get("label") or {}).get("name") or ""
+        nivel = nombre.split(":", 1)[1] if nombre.startswith("riesgo:") else None
+        if nivel not in NIVELES:
+            continue
+        if e.get("event") == "labeled":
+            etiquetas.add(nivel)
+        elif e.get("event") == "unlabeled" and (e.get("actor") or {}).get("login") in quien_baja:
+            etiquetas.discard(nivel)
+    niveles = etiquetas | {r for r in [riesgo_del_cuerpo(cuerpo)] if r}
+    return max(niveles, key=NIVELES.index) if niveles else None
+
+
 def ruta_alta(ruta):
     nombre = ruta.rsplit("/", 1)[-1]
     return ruta in ARCHIVOS_ALTOS or nombre in ARCHIVOS_ALTOS or any(
@@ -57,12 +80,18 @@ def riesgo_de(riesgos_de_issues, rutas):
     return max(riesgos_de_issues, key=NIVELES.index)
 
 
-def ok_de(revisiones, head_sha, aprobadores):
+def ok_de(revisiones, head_sha, aprobadores, autor=None):
     """El OK para el riesgo alto: la última revisión de alguna cuenta de `aprobadores` es APPROVED y es
     sobre el sha de cabeza. Un push posterior, o una revisión posterior que no aprueba, lo anulan.
 
+    aprobadores: la cuenta de Guillem (AI-Brain#132). autor: quien abrió el PR. Si el autor es un aprobador, no
+    hay OK: los agentes actúan aún con esa cuenta y su aprobación la podría dar un agente. Así, mientras no
+    exista la cuenta de máquina, un PR de riesgo alto espera a Guillem.
+
     revisiones: GET /repos/{r}/pulls/{n}/reviews, en el orden de la API (de la más antigua a la más nueva).
     Los comentarios sueltos (COMMENTED) no cambian la última decisión."""
+    if autor in aprobadores:
+        return False
     ultima = {}
     for r in revisiones:
         quien = (r.get("user") or {}).get("login")

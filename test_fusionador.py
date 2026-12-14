@@ -4,7 +4,7 @@
 """
 import unittest
 
-from fusionador import ok_de, pr_de_api, riesgo_de, riesgo_del_cuerpo, siguiente
+from fusionador import ok_de, pr_de_api, riesgo_de, riesgo_de_issue, riesgo_del_cuerpo, siguiente
 
 REPO = "dueno/privado"
 REQ = ["tests", "pr-con-issue / validar"]
@@ -135,20 +135,53 @@ class RiesgoYOk(unittest.TestCase):
         self.assertIsNone(riesgo_del_cuerpo("El riesgo es bajo"))
         self.assertIsNone(riesgo_del_cuerpo(None))
 
-    def test_ok_solo_de_aprobador_sobre_el_sha_de_cabeza(self):
+    def test_ok_solo_de_guillem_sobre_el_sha_de_cabeza(self):
         cab = "c" * 40
-        aprueba = {"user": {"login": "aprobador"}, "state": "APPROVED", "commit_id": cab}
-        self.assertTrue(ok_de([aprueba], cab, {"aprobador"}))
-        # La cuenta que abre los PR (la que usan los agentes) no vale, aunque apruebe.
-        self.assertFalse(ok_de([dict(aprueba, user={"login": "autor"})], cab, {"aprobador"}))
+        aprueba = {"user": {"login": "guillem"}, "state": "APPROVED", "commit_id": cab}
+        self.assertTrue(ok_de([aprueba], cab, {"guillem"}, autor="maquina"))
+        self.assertTrue(ok_de([aprueba], cab, {"guillem"}))
+        # La cuenta de máquina, que abre los PR, no vale aunque apruebe.
+        self.assertFalse(ok_de([dict(aprueba, user={"login": "maquina"})], cab, {"guillem"}, autor="maquina"))
+        aprobador = {"guillem"}
         # Un push posterior lo anula: la aprobación es de otro sha.
-        self.assertFalse(ok_de([dict(aprueba, commit_id="a" * 40)], cab, {"aprobador"}))
+        self.assertFalse(ok_de([dict(aprueba, commit_id="a" * 40)], cab, aprobador))
         # Una revisión posterior que no aprueba lo anula; un comentario suelto, no.
-        self.assertFalse(ok_de([aprueba, dict(aprueba, state="CHANGES_REQUESTED")], cab, {"aprobador"}))
-        self.assertFalse(ok_de([aprueba, dict(aprueba, state="DISMISSED")], cab, {"aprobador"}))
-        self.assertTrue(ok_de([aprueba, dict(aprueba, state="COMMENTED")], cab, {"aprobador"}))
-        self.assertFalse(ok_de([], cab, {"aprobador"}))
-        self.assertFalse(ok_de([dict(aprueba, user=None)], cab, {"aprobador"}))
+        self.assertFalse(ok_de([aprueba, dict(aprueba, state="CHANGES_REQUESTED")], cab, aprobador))
+        self.assertFalse(ok_de([aprueba, dict(aprueba, state="DISMISSED")], cab, aprobador))
+        self.assertTrue(ok_de([aprueba, dict(aprueba, state="COMMENTED")], cab, aprobador))
+        self.assertFalse(ok_de([], cab, aprobador))
+        self.assertFalse(ok_de([dict(aprueba, user=None)], cab, aprobador))
+
+    def test_sin_cuenta_de_maquina_no_hay_ok(self):
+        # AI-Brain#132: mientras los agentes actúen con la cuenta de Guillem, el PR es suyo y su aprobación la podría
+        # dar un agente. No cuenta: el PR de riesgo alto espera a que lo fusione Guillem.
+        cab = "c" * 40
+        aprueba = {"user": {"login": "guillem"}, "state": "APPROVED", "commit_id": cab}
+        self.assertFalse(ok_de([aprueba], cab, {"guillem"}, autor="guillem"))
+
+    def test_el_riesgo_de_una_issue_solo_lo_baja_guillem(self):
+        def ev(evento, nivel, quien):
+            return {"event": evento, "label": {"name": f"riesgo:{nivel}"}, "actor": {"login": quien}}
+        cuerpo = "- **Riesgo:** bajo"
+        g = {"guillem"}
+        self.assertEqual(riesgo_de_issue(cuerpo, [], g), "bajo")
+        self.assertEqual(riesgo_de_issue("", [ev("labeled", "medio", "maquina")], g), "medio")
+        # Un agente sube el riesgo: cuenta.
+        self.assertEqual(riesgo_de_issue(cuerpo, [ev("labeled", "bajo", "guillem"), ev("labeled", "alto", "maquina")], g), "alto")
+        # Un agente quita «alto» y pone «bajo»: sigue alto.
+        quitada = [ev("labeled", "alto", "guillem"), ev("unlabeled", "alto", "maquina"), ev("labeled", "bajo", "maquina")]
+        self.assertEqual(riesgo_de_issue("", quitada, g), "alto")
+        # Guillem lo baja: cuenta.
+        bajada = [ev("labeled", "alto", "maquina"), ev("unlabeled", "alto", "guillem"), ev("labeled", "bajo", "guillem")]
+        self.assertEqual(riesgo_de_issue("", bajada, g), "bajo")
+        # Editar el cuerpo no deshace una etiqueta, y el cuerpo también cuenta.
+        self.assertEqual(riesgo_de_issue("- **Riesgo:** bajo", [ev("labeled", "alto", "guillem")], g), "alto")
+        self.assertEqual(riesgo_de_issue("- **Riesgo:** alto", bajada, g), "alto")
+        # Otras etiquetas y niveles que no existen no cuentan; sin nada, None (riesgo_de lo trata como alto).
+        otras = [{"event": "labeled", "label": {"name": "fase:F1"}, "actor": {"login": "maquina"}},
+                 ev("labeled", "altísimo", "maquina"), {"event": "assigned", "actor": {"login": "maquina"}}]
+        self.assertIsNone(riesgo_de_issue("", otras, g))
+        self.assertEqual(riesgo_de([riesgo_de_issue("", otras, g)], []), "alto")
 
 
 class DesdeLaApi(unittest.TestCase):
