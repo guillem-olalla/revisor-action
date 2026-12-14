@@ -8,6 +8,7 @@ from fusionador import ok_de, pr_de_api, riesgo_de, riesgo_del_cuerpo, siguiente
 
 REPO = "dueno/privado"
 REQ = ["tests", "pr-con-issue / validar"]
+ABIERTA = lambda n: "abierta"  # noqa: E731
 
 
 def pr(n=1, al_dia=True, checks=None, etiquetas=("fusionar",), cuerpo="Closes guillem-olalla/AI-Brain#59",
@@ -20,59 +21,59 @@ def pr(n=1, al_dia=True, checks=None, etiquetas=("fusionar",), cuerpo="Closes gu
 
 class Siguiente(unittest.TestCase):
     def test_al_dia_activa_la_fusion_automatica_con_merge_commit_y_su_sha(self):
-        r = siguiente(REPO, [pr()], REQ)
+        r = siguiente(REPO, [pr()], REQ, ABIERTA)
         self.assertEqual((r["accion"], r["pr"], r["sha"], r["metodo"]), ("fusion_automatica", 1, f"{1:040x}", "MERGE"))
 
     def test_con_checks_pendientes_tambien_la_activa_y_luego_espera(self):
         # GitHub fusiona cuando se ponen en verde; con la fusión automática ya activa, el fusionador espera.
-        self.assertEqual(siguiente(REPO, [pr(checks={"tests": "pendiente"})], REQ)["accion"], "fusion_automatica")
-        r = siguiente(REPO, [pr(checks={"tests": "pendiente"}, auto_merge=True), pr(2)], REQ)
+        self.assertEqual(siguiente(REPO, [pr(checks={"tests": "pendiente"})], REQ, ABIERTA)["accion"], "fusion_automatica")
+        r = siguiente(REPO, [pr(checks={"tests": "pendiente"}, auto_merge=True), pr(2)], REQ, ABIERTA)
         self.assertEqual((r["accion"], r["pr"], r["motivo"]), ("esperar", 1, "checks sin terminar: pr-con-issue / validar, tests"))
 
     def test_dos_verdes_a_la_vez_van_de_uno_en_uno(self):
         # Hecho cuando de la #59: el primero se fusiona; el segundo, que ya no contiene main, se actualiza
         # y espera a sus checks sobre el sha nuevo antes de fusionarse.
-        self.assertEqual(siguiente(REPO, [pr(2), pr(1)], REQ)["pr"], 1)
+        self.assertEqual(siguiente(REPO, [pr(2), pr(1)], REQ, ABIERTA)["pr"], 1)
         segundo = pr(2, al_dia=False)
-        self.assertEqual(siguiente(REPO, [segundo], REQ)["accion"], "actualizar")
+        self.assertEqual(siguiente(REPO, [segundo], REQ, ABIERTA)["accion"], "actualizar")
         actualizado = pr(2, sha="f" * 40, checks={"tests": "pendiente"})
-        self.assertEqual(siguiente(REPO, [actualizado], REQ)["sha"], "f" * 40)
-        self.assertEqual(siguiente(REPO, [dict(actualizado, auto_merge=True)], REQ)["accion"], "esperar")
+        self.assertEqual(siguiente(REPO, [actualizado], REQ, ABIERTA)["sha"], "f" * 40)
+        self.assertEqual(siguiente(REPO, [dict(actualizado, auto_merge=True)], REQ, ABIERTA)["accion"], "esperar")
 
     def test_si_se_rompe_al_actualizar_se_rechaza_con_motivo(self):
         roto = pr(2, sha="f" * 40, checks={"tests": "failure", "pr-con-issue / validar": "success"})
-        self.assertEqual(siguiente(REPO, [roto], REQ),
+        self.assertEqual(siguiente(REPO, [roto], REQ, ABIERTA),
                          {"accion": "rechazar", "pr": 2, "motivo": "fallan checks obligatorios: tests", "en_espera": []})
 
     def test_en_serie_no_salta_al_siguiente_mientras_el_primero_espera(self):
-        r = siguiente(REPO, [pr(1, checks={}, auto_merge=True), pr(2)], REQ)
+        r = siguiente(REPO, [pr(1, checks={}, auto_merge=True), pr(2)], REQ, ABIERTA)
         self.assertEqual((r["accion"], r["pr"]), ("esperar", 1))
-        r = siguiente(REPO, [pr(1, al_dia=False), pr(2)], REQ)
+        r = siguiente(REPO, [pr(1, al_dia=False), pr(2)], REQ, ABIERTA)
         self.assertEqual((r["accion"], r["pr"]), ("actualizar", 1))
 
     def test_sin_etiqueta_no_entra_en_la_cola(self):
-        self.assertEqual(siguiente(REPO, [pr(etiquetas=())], REQ)["accion"], "nada")
+        self.assertEqual(siguiente(REPO, [pr(etiquetas=())], REQ, ABIERTA)["accion"], "nada")
 
     def test_checks_que_no_son_obligatorios_no_cuentan(self):
         p = pr(checks={"tests": "success", "pr-con-issue / validar": "success", "revisor": "failure"})
-        self.assertEqual(siguiente(REPO, [p], REQ)["accion"], "fusion_automatica")
+        self.assertEqual(siguiente(REPO, [p], REQ, ABIERTA)["accion"], "fusion_automatica")
 
     def test_neutral_y_skipped_cuentan_como_verde(self):
         p = pr(checks={"tests": "neutral", "pr-con-issue / validar": "skipped"})
-        self.assertEqual(siguiente(REPO, [p], REQ)["accion"], "fusion_automatica")
+        self.assertEqual(siguiente(REPO, [p], REQ, ABIERTA)["accion"], "fusion_automatica")
 
     def test_cancelado_o_timeout_es_fallo(self):
         for c in ("cancelled", "timed_out", "action_required", "failure", "error"):
             with self.subTest(c):
                 p = pr(checks={"tests": c, "pr-con-issue / validar": "success"})
-                self.assertEqual(siguiente(REPO, [p], REQ)["accion"], "rechazar")
+                self.assertEqual(siguiente(REPO, [p], REQ, ABIERTA)["accion"], "rechazar")
 
     def test_rechazos(self):
         casos = {"es un borrador": pr(draft=True), "va a otra, no a main": pr(base="otra"),
                  "tiene conflictos con main": pr(conflicto=True)}
         for motivo, p in casos.items():
             with self.subTest(motivo):
-                self.assertEqual(siguiente(REPO, [p], REQ)["motivo"], motivo)
+                self.assertEqual(siguiente(REPO, [p], REQ, ABIERTA)["motivo"], motivo)
 
     def test_issue_cerrada_o_sin_cita_con_estado(self):
         cerradas = {59: "cerrada"}
@@ -82,33 +83,36 @@ class Siguiente(unittest.TestCase):
                          "no cita una issue de AI-Brain")
         self.assertEqual(siguiente(REPO, [pr()], REQ, estado=lambda n: "abierta")["accion"], "fusion_automatica")
 
-    def test_sin_estado_no_mira_las_issues(self):
-        self.assertEqual(siguiente(REPO, [pr(cuerpo="arreglo")], REQ)["accion"], "fusion_automatica")
+    def test_sin_estado_de_las_issues_no_fusiona(self):
+        # AI-Brain#55, decisión del 2026-12-14: la issue abierta la comprueba siempre el fusionador.
+        with self.assertRaises(ValueError):
+            siguiente(REPO, [pr()], REQ, None)
+        self.assertEqual(siguiente(REPO, [pr(cuerpo="arreglo")], REQ, ABIERTA)["motivo"], "no cita una issue de AI-Brain")
 
     def test_sin_checks_obligatorios_no_fusiona(self):
         with self.assertRaises(ValueError):
-            siguiente(REPO, [pr()], [])
+            siguiente(REPO, [pr()], [], ABIERTA)
 
 
 class RiesgoYOk(unittest.TestCase):
     def test_alto_sin_ok_no_se_toca_ni_bloquea_la_cola(self):
-        r = siguiente(REPO, [pr(1, riesgo="alto"), pr(2)], REQ)
+        r = siguiente(REPO, [pr(1, riesgo="alto"), pr(2)], REQ, ABIERTA)
         self.assertEqual((r["accion"], r["pr"], r["en_espera"]), ("fusion_automatica", 2, [1]))
-        r = siguiente(REPO, [pr(1, riesgo="alto")], REQ)
+        r = siguiente(REPO, [pr(1, riesgo="alto")], REQ, ABIERTA)
         self.assertEqual((r["accion"], r["pr"], r["en_espera"]), ("nada", None, [1]))
 
     def test_alto_con_ok_sigue_el_camino_normal(self):
-        self.assertEqual(siguiente(REPO, [pr(riesgo="alto", ok=True)], REQ)["accion"], "fusion_automatica")
-        self.assertEqual(siguiente(REPO, [pr(riesgo="alto", ok=True, al_dia=False)], REQ)["accion"], "actualizar")
+        self.assertEqual(siguiente(REPO, [pr(riesgo="alto", ok=True)], REQ, ABIERTA)["accion"], "fusion_automatica")
+        self.assertEqual(siguiente(REPO, [pr(riesgo="alto", ok=True, al_dia=False)], REQ, ABIERTA)["accion"], "actualizar")
 
     def test_sin_riesgo_cuenta_como_alto(self):
         p = pr()
         del p["riesgo"]
-        self.assertEqual(siguiente(REPO, [p], REQ)["en_espera"], [1])
+        self.assertEqual(siguiente(REPO, [p], REQ, ABIERTA)["en_espera"], [1])
 
     def test_un_alto_roto_se_rechaza_aunque_espere_el_ok(self):
         roto = pr(riesgo="alto", conflicto=True)
-        self.assertEqual(siguiente(REPO, [roto], REQ)["accion"], "rechazar")
+        self.assertEqual(siguiente(REPO, [roto], REQ, ABIERTA)["accion"], "rechazar")
 
     def test_riesgo_de_issues_y_rutas(self):
         self.assertEqual(riesgo_de(["bajo"], ["README.md", "src/a.py"]), "bajo")

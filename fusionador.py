@@ -7,7 +7,8 @@ Cada pasada decide una sola acción sobre la cola de PR marcados para fusionar (
 defecto), del más antiguo al más nuevo, y no pasa al siguiente mientras el primero no esté resuelto:
 
   - rechazar (con motivo, para comentarlo y quitar la etiqueta): un check obligatorio falla, hay conflicto
-    con `main`, es borrador, va a otra rama o, si se da `estado`, no cita una issue abierta de AI-Brain;
+    con `main`, es borrador, va a otra rama o no cita una issue de AI-Brain que exista y esté abierta. Esa
+    comprobación es del fusionador y del detector, no del check por PR (decisión del 2026-12-14, AI-Brain#55);
   - un PR de riesgo alto sin el OK vigente (`ok_de`) no se toca y no bloquea la cola: sale en `en_espera`;
   - actualizar: la rama no contiene el `main` de ahora. Se actualiza con la API y, como lo hace el token de
     una GitHub App y no el GITHUB_TOKEN, los checks vuelven a correr sobre el sha nuevo;
@@ -95,12 +96,11 @@ def motivo_de_rechazo(repo, pr, rama, requeridos, estado):
         return "es un borrador"
     if pr["base"] != rama:
         return f"va a {pr['base']}, no a {rama}"
-    if estado is not None:
-        citadas = sorted(issues_citadas(f"{pr.get('title') or ''}\n{pr.get('body') or ''}", repo))
-        if not citadas:
-            return "no cita una issue de AI-Brain"
-        if not any(estado(n) == "abierta" for n in citadas):
-            return "ninguna de sus issues de AI-Brain está abierta (" + ", ".join(f"#{n}" for n in citadas) + ")"
+    citadas = sorted(issues_citadas(f"{pr.get('title') or ''}\n{pr.get('body') or ''}", repo))
+    if not citadas:
+        return "no cita una issue de AI-Brain"
+    if not any(estado(n) == "abierta" for n in citadas):
+        return "ninguna de sus issues de AI-Brain está abierta (" + ", ".join(f"#{n}" for n in citadas) + ")"
     if pr["conflicto"]:
         return f"tiene conflictos con {rama}"
     fallidos = sorted(n for n in requeridos if pr["checks"].get(n) not in (None, "pendiente") and pr["checks"][n] not in EXITOS)
@@ -109,14 +109,16 @@ def motivo_de_rechazo(repo, pr, rama, requeridos, estado):
     return None
 
 
-def siguiente(repo, prs, requeridos, rama="main", estado=None, etiqueta=ETIQUETA):
+def siguiente(repo, prs, requeridos, estado, rama="main", etiqueta=ETIQUETA):
     """La única acción de esta pasada: {"accion": "fusion_automatica"|"actualizar"|"esperar"|"rechazar"|"nada",
     "pr": n o None, "motivo": texto, "sha": head_sha (solo en fusion_automatica), "metodo": "MERGE" (ídem),
     "en_espera": [PR de riesgo alto sin OK, saltados en esta pasada]}.
 
     prs: PR abiertos en la forma de `pr_de_api` (sin `riesgo`, cuentan como alto y sin OK).
     requeridos: nombres de los checks obligatorios.
-    estado(n): 'abierta', 'cerrada', 'no existe'...; None = no se comprueban las issues."""
+    estado(n): 'abierta', 'cerrada', 'no existe'... de cada issue citada. Es obligatorio (AI-Brain#55)."""
+    if estado is None:
+        raise ValueError("sin el estado de las issues no se fusiona nada (AI-Brain#55)")
     if not requeridos:
         raise ValueError("sin checks obligatorios no se fusiona nada")
     cola = sorted((p for p in prs if etiqueta in p["etiquetas"]), key=lambda p: p["number"])
