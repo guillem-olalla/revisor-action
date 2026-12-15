@@ -12,3 +12,7 @@ skills/       @guillem-olalla
 .agents/      @guillem-olalla
 hooks/        @guillem-olalla
 git-hooks/    @guillem-olalla
+
+# Propia de este repo: revisor.py, pr_con_issue.py, fusionador.py y sin_registro.py son el
+# revisor, el check obligatorio y el fusionador que usan los demás repos al subir de tag.
+/*.py             @guillem-olalla
