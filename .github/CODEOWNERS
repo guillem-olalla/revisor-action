@@ -1,0 +1,14 @@
+# Rutas de riesgo alto (regla de rutas del harness). Un PR que toca alguna necesita el «Approve»
+# de @guillem-olalla en cuanto el ruleset de main exige la revisión de code owner.
+# Solo estas rutas, sin regla general («*»): un PR que no toca ninguna no espera a nadie.
+# Sin «/» delante, la carpeta o el archivo cuentan en cualquier nivel del repo.
+# Este archivo cae en .github/: cambiarlo también necesita ese «Approve».
+
+.github/      @guillem-olalla
+AGENTS.md     @guillem-olalla
+CLAUDE.md     @guillem-olalla
+CODEOWNERS    @guillem-olalla
+skills/       @guillem-olalla
+.agents/      @guillem-olalla
+hooks/        @guillem-olalla
+git-hooks/    @guillem-olalla
