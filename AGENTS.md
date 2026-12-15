@@ -8,10 +8,12 @@ Dos piezas que usan los demás repos de Guillem fijadas por tag: el revisor info
 python3 test_revisor.py
 python3 test_pr_con_issue.py
 python3 test_sin_registro.py
+python3 test_fusionador.py
 ```
 
-- Los tres son deterministas, sin red y de menos de 1 s.
+- Son deterministas, sin red y de menos de 1 s.
 - `sin_registro.py` es el núcleo del detector nocturno de cambios sin registrar (guillem-olalla/AI-Brain#60): usa la gramática de `pr_con_issue.py`, revisa commits, rulesets y, si se le dan, si la issue citada estaba abierta al fusionar, con respuestas de la API que se le pasan, y nunca copia contenido a sus hallazgos. Todavía no lo ejecuta ningún workflow: eso espera a la GitHub App (guillem-olalla/AI-Brain#23).
+- `fusionador.py` decide la acción de cada pasada del fusionador en serie (guillem-olalla/AI-Brain#59), con la regla de fusión de guillem-olalla/AI-Brain#125 y el OK de guillem-olalla/AI-Brain#132: rechazar con motivo, actualizar, activar la fusión automática de GitHub con merge commit y el sha revisado, o esperar, de un PR en un PR. Un PR de riesgo alto sin el OK (`ok_de`: un Approve vigente de la cuenta de Guillem sobre el sha de cabeza, que no vale si el PR lo abrió esa misma cuenta) no se toca ni bloquea la cola. `riesgo_de` da el riesgo de un PR (sus issues y la regla de rutas, que solo sube) y `riesgo_de_issue` el de una issue (sus etiquetas `riesgo:*` y su cuerpo; solo lo baja Guillem); son las mismas que usará el check `riesgo`. Nadie fusiona con la API. Todavía no lo ejecuta ningún workflow: eso espera a la GitHub App (guillem-olalla/AI-Brain#23).
 - CI: `test.yml` los corre en cada push y PR a `main` (`test_pr_con_issue.py` también en Windows), y `pr-con-issue-propio.yml` pasa el check sobre los PR de este repo.
 
 ## Qué no se toca
@@ -24,4 +26,4 @@ python3 test_sin_registro.py
 
 ## Issues
 
-Las issues viven en guillem-olalla/AI-Brain: rama `<n>-slug` y trailers `Issue`, `Actor` y `Sesion` en cada commit. Las de este repo: guillem-olalla/AI-Brain#55 (check «PR con issue» y trailers), guillem-olalla/AI-Brain#60 (detector sin-registro), guillem-olalla/AI-Brain#15 (revisor y check del mapa como checks obligatorios) y guillem-olalla/AI-Brain#36 (repos públicos y escaneo del historial).
+Las issues viven en guillem-olalla/AI-Brain: rama `<n>-slug` y trailers `Issue`, `Actor` y `Sesion` en cada commit. Las de este repo: guillem-olalla/AI-Brain#55 (check «PR con issue» y trailers), guillem-olalla/AI-Brain#60 (detector sin-registro), guillem-olalla/AI-Brain#59 (fusionador en serie), guillem-olalla/AI-Brain#15 (revisor y check del mapa como checks obligatorios) y guillem-olalla/AI-Brain#36 (repos públicos y escaneo del historial).
