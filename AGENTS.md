@@ -12,7 +12,7 @@ python3 test_fusionador.py
 ```
 
 - Son deterministas, sin red y de menos de 1 s.
-- `sin_registro.py` es el núcleo del detector nocturno de cambios sin registrar (guillem-olalla/AI-Brain#60): usa la gramática de `pr_con_issue.py`, revisa commits y rulesets con respuestas de la API que se le pasan y nunca copia contenido a sus hallazgos. Todavía no lo ejecuta ningún workflow: eso espera a la GitHub App (guillem-olalla/AI-Brain#23).
+- `sin_registro.py` es el núcleo del detector nocturno de cambios sin registrar (guillem-olalla/AI-Brain#60): usa la gramática de `pr_con_issue.py`, revisa commits, rulesets y, si se le dan, si la issue citada estaba abierta al fusionar, con respuestas de la API que se le pasan, y nunca copia contenido a sus hallazgos. Todavía no lo ejecuta ningún workflow: eso espera a la GitHub App (guillem-olalla/AI-Brain#23).
 - `fusionador.py` decide la acción de cada pasada del fusionador en serie (guillem-olalla/AI-Brain#59), con la regla de fusión de guillem-olalla/AI-Brain#125 y el OK de guillem-olalla/AI-Brain#132: rechazar con motivo, actualizar, activar la fusión automática de GitHub con merge commit y el sha revisado, o esperar, de un PR en un PR. Un PR de riesgo alto sin el OK (`ok_de`: un Approve vigente de la cuenta de Guillem sobre el sha de cabeza, que no vale si el PR lo abrió esa misma cuenta) no se toca ni bloquea la cola. `riesgo_de` da el riesgo de un PR (sus issues y la regla de rutas, que solo sube) y `riesgo_de_issue` el de una issue (sus etiquetas `riesgo:*` y su cuerpo; solo lo baja Guillem); son las mismas que usará el check `riesgo`. Nadie fusiona con la API. Todavía no lo ejecuta ningún workflow: eso espera a la GitHub App (guillem-olalla/AI-Brain#23).
 - CI: `test.yml` los corre en cada push y PR a `main` (`test_pr_con_issue.py` también en Windows), y `pr-con-issue-propio.yml` pasa el check sobre los PR de este repo.
 
@@ -21,7 +21,7 @@ python3 test_fusionador.py
 - **Un tag publicado no se mueve.** Los consumidores fijan `@v1` o `@v2`, nunca `@main`. Un cambio sale como tag nuevo cuando `test.yml` está verde en `main`, y cada consumidor sube de tag con su propio PR. Publicar un tag lo decide Guillem.
 - **El nombre del check** (`pr-con-issue / validar`): los rulesets lo exigen por nombre exacto. Cambiarlo deja los PR de esos repos esperando un check que no llega.
 - **El revisor nunca bloquea el merge:** comenta, y su job termina en success.
-- **Sin secretos en el workflow reutilizable.** La comprobación de que la issue existe y está abierta espera al token de la GitHub App (guillem-olalla/AI-Brain#23); hasta entonces solo se valida el formato.
+- **Sin secretos en el workflow reutilizable.** El check por PR solo valida el formato. Que la issue citada exista y esté abierta lo comprueban el fusionador antes de fusionar y el detector después (`sin_registro.recolectar_issues`), por decisión de Guillem del 2026-12-14 (guillem-olalla/AI-Brain#55). El input `issues-token` del workflow sigue ahí para no romper la interfaz publicada, pero ningún consumidor lo usa.
 - El repo es público: nada de datos, IPs ni nombres de máquinas en el código, los tests ni los ejemplos.
 
 ## Issues

@@ -8,7 +8,8 @@ un repo público (reglas, condiciones y bypass vacío), con el nombre y el id ca
 import copy
 import unittest
 
-from sin_registro import (cuerpo_issue, recolectar, revisar_commit, revisar_commits, revisar_proteccion)
+from sin_registro import (abierta_al_fusionar, cuerpo_issue, recolectar, recolectar_issues, revisar_commit,
+                          revisar_commits, revisar_proteccion)
 
 REPO = "dueno/privado"
 BIEN = """Asunto
@@ -115,6 +116,53 @@ class Commits(unittest.TestCase):
         self.assertEqual([h["sha"][0] for h in hallazgos], ["2", "5"])
         self.assertEqual(hallazgos[0]["motivos"][0], "no entró por un PR fusionado en main")
         self.assertEqual(set(hallazgos[0]), {"repo", "sha", "autor", "fecha", "motivos"})
+
+
+class IssueAbiertaAlFusionar(unittest.TestCase):
+    # Decisión del 2026-12-14 (AI-Brain#55): lo comprueba el detector después de fusionar.
+    FUSION = "2026-12-01T10:00:00Z"
+
+    def test_abierta_o_cerrada_por_la_propia_fusion_vale(self):
+        for issues in ({60: {"closed_at": None}}, {60: {"closed_at": "2026-12-01T10:00:02Z"}},
+                       {60: {"closed_at": self.FUSION}}):
+            with self.subTest(issues):
+                self.assertEqual(revisar_commit(REPO, "main", commit(), [pr()], issues=issues), [])
+
+    def test_cerrada_antes_o_inexistente_es_hallazgo_sin_contenido(self):
+        for issues in ({60: {"closed_at": "2026-11-30T09:00:00Z"}}, {60: None}, {}):
+            with self.subTest(issues):
+                self.assertEqual(revisar_commit(REPO, "main", commit(), [pr()], issues=issues),
+                                 ["ninguna issue citada por su PR (#5) existía abierta al fusionar"])
+
+    def test_basta_una_abierta_entre_varias(self):
+        p = pr(cuerpo="Closes guillem-olalla/AI-Brain#60 y guillem-olalla/AI-Brain#61")
+        issues = {60: {"closed_at": "2026-11-30T09:00:00Z"}, 61: {"closed_at": None}}
+        self.assertEqual(revisar_commit(REPO, "main", commit(), [p], issues=issues), [])
+
+    def test_sin_issues_no_se_mira_y_llega_a_revisar_commits(self):
+        self.assertEqual(revisar_commit(REPO, "main", commit(), [pr()]), [])
+        h = revisar_commits(REPO, "main", [commit()], {"a" * 40: [pr()]}, issues={60: None})
+        self.assertEqual(h[0]["motivos"], ["ninguna issue citada por su PR (#5) existía abierta al fusionar"])
+
+    def test_abierta_al_fusionar(self):
+        self.assertFalse(abierta_al_fusionar(None, self.FUSION))
+        self.assertTrue(abierta_al_fusionar({"closed_at": None}, self.FUSION))
+        self.assertFalse(abierta_al_fusionar({"closed_at": "2026-12-01T09:59:59Z"}, self.FUSION))
+
+    def test_recolectar_issues_solo_de_pr_fusionados_y_un_pr_no_es_issue(self):
+        prs_de = {"a": [pr(cuerpo="guillem-olalla/AI-Brain#60 guillem-olalla/AI-Brain#7")],
+                  "b": [pr(cuerpo="guillem-olalla/AI-Brain#99", merged=None)],
+                  "c": [pr(cuerpo="guillem-olalla/AI-Brain#8")]}
+        respuestas = {"/repos/guillem-olalla/AI-Brain/issues/60": {"closed_at": None, "title": "no se copia"},
+                      "/repos/guillem-olalla/AI-Brain/issues/7": {"closed_at": "x", "pull_request": {}},
+                      "/repos/guillem-olalla/AI-Brain/issues/8": None}
+        pedidas = []
+
+        def pedir(ruta):
+            pedidas.append(ruta)
+            return respuestas[ruta]
+        self.assertEqual(recolectar_issues(pedir, REPO, prs_de), {7: None, 8: None, 60: {"closed_at": None}})
+        self.assertNotIn("/repos/guillem-olalla/AI-Brain/issues/99", pedidas)
 
 
 class Proteccion(unittest.TestCase):

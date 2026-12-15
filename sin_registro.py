@@ -9,7 +9,11 @@ Un commit está registrado si:
     «PR con issue», `pr_con_issue.issues_citadas`), o si casa con una excepción de la configuración
     (rutas permitidas y, si se dan, autores o motores: p. ej. un bot que solo toca un archivo generado);
   - y, salvo los commits de merge y las excepciones con `sin_trailers`, lleva los trailers Issue, Actor y
-    Sesion con la gramática de `pr_con_issue.GRAMATICA`.
+    Sesion con la gramática de `pr_con_issue.GRAMATICA`;
+  - y, si se dan las issues (`recolectar_issues`), alguna de las issues citadas por su PR existía y estaba
+    abierta cuando se fusionó. Decisión de Guillem del 2026-12-14 (AI-Brain#55): el check por PR solo valida
+    el formato, y esto lo comprueban el fusionador (AI-Brain#59) antes de fusionar y este detector después.
+    Se mira `closed_at`: una issue que se cerró y se reabrió antes de la fusión cuenta por su último cierre.
 
 Un repo público está protegido si alguno de sus rulesets es de rama, está activo, incluye la rama por
 defecto, tiene las reglas pull_request, non_fast_forward y deletion y no tiene actores con bypass. Si la
@@ -23,7 +27,7 @@ hace las llamadas REST con una función `pedir(ruta)` que se le pasa, así que s
 dependencias fuera de la biblioteca estándar. El workflow que lo ejecuta y su token van con la GitHub
 App (AI-Brain#23); este módulo no lee secretos.
 """
-from pr_con_issue import GRAMATICA, NOMBRES, issues_citadas, trailers
+from pr_con_issue import AI_BRAIN, GRAMATICA, NOMBRES, issues_citadas, trailers
 
 REGLAS_PROTECCION = ("pull_request", "non_fast_forward", "deletion")
 
@@ -74,11 +78,19 @@ def excepcion_que_casa(repo, commit, excepciones):
     return None
 
 
-def revisar_commit(repo, rama, commit, prs, excepciones=()):
+def abierta_al_fusionar(issue, fusionado_en):
+    """issue: {"closed_at": ISO o None} de `recolectar_issues`, o None si no existe o es un PR."""
+    if issue is None:
+        return False
+    return issue.get("closed_at") is None or issue["closed_at"] >= fusionado_en
+
+
+def revisar_commit(repo, rama, commit, prs, excepciones=(), issues=None):
     """Motivos por los que el commit no está registrado; lista vacía si lo está.
 
     commit: {"sha", "autor", "fecha", "mensaje", "padres", "archivos" (opcional)}.
-    prs: los PR asociados al commit, [{"number", "merged_at", "base", "title", "body"}]."""
+    prs: los PR asociados al commit, [{"number", "merged_at", "base", "title", "body"}].
+    issues: {n: issue o None} de `recolectar_issues`; None = no se mira si estaban abiertas."""
     motivos = []
     excepcion = excepcion_que_casa(repo, commit, excepciones)
     fusionados = sorted((p for p in prs if p.get("merged_at") and p.get("base") == rama), key=lambda p: p["number"])
@@ -88,19 +100,24 @@ def revisar_commit(repo, rama, commit, prs, excepciones=()):
         elif not any(issues_citadas(f"{p.get('title') or ''}\n{p.get('body') or ''}", repo) for p in fusionados):
             numeros = ", ".join(f"#{p['number']}" for p in fusionados)
             motivos.append(f"su PR ({numeros}) no cita una issue de AI-Brain")
+        elif issues is not None and not any(
+                abierta_al_fusionar(issues.get(n), p["merged_at"])
+                for p in fusionados for n in issues_citadas(f"{p.get('title') or ''}\n{p.get('body') or ''}", repo)):
+            numeros = ", ".join(f"#{p['number']}" for p in fusionados)
+            motivos.append(f"ninguna issue citada por su PR ({numeros}) existía abierta al fusionar")
     exentos_de_trailers = commit.get("padres", 1) > 1 or (excepcion or {}).get("sin_trailers", False)
     if not exentos_de_trailers:
         motivos += motivos_trailers(commit.get("mensaje"))
     return motivos
 
 
-def revisar_commits(repo, rama, commits, prs_de, excepciones=()):
+def revisar_commits(repo, rama, commits, prs_de, excepciones=(), issues=None):
     """Hallazgos de los commits de un repo, en el orden recibido.
 
     prs_de: {sha: [PR]}. Devuelve [{"repo", "sha", "autor", "fecha", "motivos"}]."""
     hallazgos = []
     for c in commits:
-        motivos = revisar_commit(repo, rama, c, prs_de.get(c["sha"], []), excepciones)
+        motivos = revisar_commit(repo, rama, c, prs_de.get(c["sha"], []), excepciones, issues)
         if motivos:
             hallazgos.append({"repo": repo, "sha": c["sha"], "autor": c.get("autor") or "desconocido",
                               "fecha": c.get("fecha") or "", "motivos": motivos})
@@ -201,3 +218,17 @@ def recolectar(pedir, repo, desde, excepciones=()):
     if publico:
         rulesets = [pedir(f"/repos/{repo}/rulesets/{r['id']}") for r in paginado(pedir, f"/repos/{repo}/rulesets")]
     return rama, commits, prs_de, publico, rulesets
+
+
+def recolectar_issues(pedir, repo, prs_de, repo_issues=AI_BRAIN):
+    """{n: {"closed_at"} o None} de cada issue citada por un PR fusionado de `prs_de`.
+
+    pedir(ruta) devuelve el JSON, o None si la API responde 404. Un número que es un PR cuenta como no
+    existente: no es una issue."""
+    numeros = sorted({n for prs in prs_de.values() for p in prs if p.get("merged_at")
+                      for n in issues_citadas(f"{p.get('title') or ''}\n{p.get('body') or ''}", repo)})
+    issues = {}
+    for n in numeros:
+        d = pedir(f"/repos/{repo_issues}/issues/{n}")
+        issues[n] = None if d is None or "pull_request" in d else {"closed_at": d.get("closed_at")}
+    return issues
