@@ -11,7 +11,7 @@ python3 test_sin_registro.py
 ```
 
 - Los tres son deterministas, sin red y de menos de 1 s.
-- `sin_registro.py` es el núcleo del detector nocturno de cambios sin registrar (guillem-olalla/AI-Brain#60): usa la gramática de `pr_con_issue.py`, revisa commits y rulesets con respuestas de la API que se le pasan y nunca copia contenido a sus hallazgos. Todavía no lo ejecuta ningún workflow: eso espera a la GitHub App (guillem-olalla/AI-Brain#23).
+- `sin_registro.py` es el núcleo del detector nocturno de cambios sin registrar (guillem-olalla/AI-Brain#60): usa la gramática de `pr_con_issue.py`, revisa commits, rulesets y, si se le dan, si la issue citada estaba abierta al fusionar, con respuestas de la API que se le pasan, y nunca copia contenido a sus hallazgos. Todavía no lo ejecuta ningún workflow: eso espera a la GitHub App (guillem-olalla/AI-Brain#23).
 - CI: `test.yml` los corre en cada push y PR a `main` (`test_pr_con_issue.py` también en Windows), y `pr-con-issue-propio.yml` pasa el check sobre los PR de este repo.
 
 ## Qué no se toca
@@ -19,7 +19,7 @@ python3 test_sin_registro.py
 - **Un tag publicado no se mueve.** Los consumidores fijan `@v1` o `@v2`, nunca `@main`. Un cambio sale como tag nuevo cuando `test.yml` está verde en `main`, y cada consumidor sube de tag con su propio PR. Publicar un tag lo decide Guillem.
 - **El nombre del check** (`pr-con-issue / validar`): los rulesets lo exigen por nombre exacto. Cambiarlo deja los PR de esos repos esperando un check que no llega.
 - **El revisor nunca bloquea el merge:** comenta, y su job termina en success.
-- **Sin secretos en el workflow reutilizable.** La comprobación de que la issue existe y está abierta espera al token de la GitHub App (guillem-olalla/AI-Brain#23); hasta entonces solo se valida el formato.
+- **Sin secretos en el workflow reutilizable.** El check por PR solo valida el formato. Que la issue citada exista y esté abierta lo comprueban el fusionador antes de fusionar y el detector después (`sin_registro.recolectar_issues`), por decisión de Guillem del 2026-12-14 (guillem-olalla/AI-Brain#55). El input `issues-token` del workflow sigue ahí para no romper la interfaz publicada, pero ningún consumidor lo usa.
 - El repo es público: nada de datos, IPs ni nombres de máquinas en el código, los tests ni los ejemplos.
 
 ## Issues
