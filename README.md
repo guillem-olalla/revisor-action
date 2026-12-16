@@ -146,6 +146,28 @@ El check sale en GitHub como **`pr-con-issue / validar`**.
 
 **Repos públicos.** Igual que el revisor, un repo público no puede usar un workflow de este repo mientras sea privado. En `atlas` y `guillem-olalla.github.io` el check solo funciona cuando este repo sea público. Hasta entonces, **no** se pone como obligatorio en sus rulesets: si se exigiera un check que nunca llega, ningún PR podría fusionarse.
 
+## Detector de cambios sin registrar (AI-Brain#60)
+
+`sin_registro.py` es el núcleo del detector nocturno: decide qué commits de la rama por defecto de cada repo entraron sin pasar por el registro y si la rama por defecto de cada repo público sigue protegida. No abre nada ni lee secretos: lo ejecuta, **fijado por SHA** y no por tag, el workflow `sin-registro.yml` de guillem-olalla/AI-Brain, que le da el token de lectura y escribe la issue `sin-registro` desde otro job.
+
+**Un commit está registrado si** entró por un PR fusionado en esa rama que cita una issue de AI-Brain que existía abierta al fusionar, y lleva `Issue`, `Actor` y `Sesion` (los merge no). O si casa con una excepción de la configuración:
+
+| Campo | Qué pide |
+|---|---|
+| `repo`, `rutas` | todos los archivos del commit dentro de las rutas: con `/` final, una carpeta; sin ella, un archivo exacto |
+| `autores`, `committers` | logins de GitHub del autor y del committer (`web-flow` es la web de GitHub) |
+| `motores` | el motor de su `Sesion` |
+| `ningun_trailer` | que no lleve ni `Issue` ni `Actor` ni `Sesion` |
+| `sin_trailers` | no se le piden los trailers |
+
+Si el detalle del commit llega con 300 archivos (puede faltar alguno), no casa con ninguna excepción.
+
+**Desde dónde.** `recolectar` recibe el sha que revisó la última pasada correcta y pide solo lo que entró después (`compare`), así que la fecha de un commit no lo esconde y una noche sin pasada la cubre la siguiente. Sin sha, desde una fecha. Si el sha ya no está en la rama, `reescrita` lo dice.
+
+**Protección de los públicos.** Un ruleset activo de rama, con la rama por defecto, `pull_request`, `non_fast_forward` y `deletion` y sin actores con bypass. La API solo da `bypass_actors` a quien administra el repo: con un token de solo lectura, un ruleset que cumple lo demás queda **sin comprobar**, que no es un fallo (`revisar_proteccion` devuelve `(fallos, sin_comprobar)`).
+
+Los hallazgos llevan repo, sha, autor, fecha y motivos; nunca mensajes de commit ni valores de trailers.
+
 ## Versionado
 
 - Los consumidores fijan un tag (`@v1`), nunca `@main`.
@@ -157,6 +179,8 @@ El check sale en GitHub como **`pr-con-issue / validar`**.
 ```bash
 python3 test_revisor.py       # gate test: determinista, sin red, menos de 1 s
 python3 test_pr_con_issue.py  # gate test del check de la AI-Brain#55
+python3 test_sin_registro.py  # núcleo del detector sin-registro (AI-Brain#60)
+python3 test_fusionador.py    # fusionador en serie (AI-Brain#59)
 ```
 
 `test.yml` corre el mismo test en cada push y PR a `main`, y ahi si falla el job.
