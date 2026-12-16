@@ -99,6 +99,31 @@ class Commits(unittest.TestCase):
         otro = dict(bot, autor="dueno")
         self.assertIn("no entró por un PR fusionado en main", revisar_commit(REPO, "main", otro, [], EXC))
 
+    def test_ruta_sin_barra_es_un_archivo_exacto(self):
+        bot = commit(mensaje="x", autor="github-actions[bot]", archivos=["catalogo.md.bak"])
+        self.assertIn("no entró por un PR fusionado en main", revisar_commit(REPO, "main", bot, [], EXC))
+        bot = commit(mensaje="x", autor="github-actions[bot]", archivos=["catalogo.md/otro"])
+        self.assertIn("no entró por un PR fusionado en main", revisar_commit(REPO, "main", bot, [], EXC))
+
+    def test_excepcion_con_committer_y_ningun_trailer(self):
+        # Como el MCP de hoy: sin marca propia, con la cuenta del dueño de autor y de committer.
+        exc = [{"repo": REPO, "rutas": ["identidad/"], "autores": ["dueno"], "committers": ["dueno"],
+                "ningun_trailer": True, "sin_trailers": True}]
+        bueno = commit(mensaje="nota\n", archivos=["identidad/a.md"], autor="dueno")
+        bueno["committer"] = "dueno"
+        self.assertEqual(revisar_commit(REPO, "main", bueno, [], exc), [])
+        web = dict(bueno, committer="web-flow")                 # editado en la web de GitHub
+        con_trailers = dict(bueno, mensaje=BIEN)                # una sesión que empuja a main
+        otro = dict(bueno, autor="intruso")
+        for c in (web, con_trailers, otro):
+            with self.subTest(c=c):
+                self.assertIn("no entró por un PR fusionado en main", revisar_commit(REPO, "main", c, [], exc))
+
+    def test_archivos_truncados_no_casan_con_ninguna_excepcion(self):
+        c = commit(mensaje=MCP)
+        c["archivos"] = None
+        self.assertIn("no entró por un PR fusionado en main", revisar_commit(REPO, "main", c, [], EXC))
+
     def test_excepcion_de_otro_repo_no_vale(self):
         c = commit(mensaje=MCP, archivos=["identidad/a.md"])
         self.assertTrue(revisar_commit("dueno/otro", "main", c, [], EXC))
@@ -167,12 +192,12 @@ class IssueAbiertaAlFusionar(unittest.TestCase):
 
 class Proteccion(unittest.TestCase):
     def test_el_ruleset_bueno_no_genera_nada(self):
-        self.assertEqual(revisar_proteccion("dueno/publico", "main", [PROTEGIDO]), [])
+        self.assertEqual(revisar_proteccion("dueno/publico", "main", [PROTEGIDO]), ([], []))
 
     def test_por_nombre_de_rama_tambien_vale(self):
         r = copy.deepcopy(PROTEGIDO)
         r["conditions"]["ref_name"]["include"] = ["refs/heads/main"]
-        self.assertEqual(revisar_proteccion("dueno/publico", "main", [r]), [])
+        self.assertEqual(revisar_proteccion("dueno/publico", "main", [r]), ([], []))
 
     def test_cada_fallo_abre(self):
         casos = {
@@ -185,13 +210,13 @@ class Proteccion(unittest.TestCase):
             with self.subTest(nombre):
                 r = copy.deepcopy(PROTEGIDO)
                 r[campo] = valor
-                self.assertEqual(revisar_proteccion("dueno/publico", "main", [r]), [f"ruleset 1: {motivo}"])
+                self.assertEqual(revisar_proteccion("dueno/publico", "main", [r]), ([f"ruleset 1: {motivo}"], []))
         for regla in ("pull_request", "non_fast_forward", "deletion"):
             with self.subTest(regla):
                 r = copy.deepcopy(PROTEGIDO)
                 r["rules"] = [x for x in r["rules"] if x["type"] != regla]
                 self.assertEqual(revisar_proteccion("dueno/publico", "main", [r]),
-                                 [f"ruleset 1: no tiene la regla {regla}"])
+                                 ([f"ruleset 1: no tiene la regla {regla}"], []))
 
     def test_sin_la_rama_por_defecto_o_excluida(self):
         for incluye, excluye in ((["refs/heads/otra"], []), (["~ALL"], ["~DEFAULT_BRANCH"])):
@@ -199,18 +224,36 @@ class Proteccion(unittest.TestCase):
                 r = copy.deepcopy(PROTEGIDO)
                 r["conditions"]["ref_name"] = {"include": incluye, "exclude": excluye}
                 self.assertEqual(revisar_proteccion("dueno/publico", "main", [r]),
-                                 ["ruleset 1: no incluye la rama por defecto (main)"])
+                                 (["ruleset 1: no incluye la rama por defecto (main)"], []))
 
-    def test_sin_bypass_legible_falla_cerrado(self):
+    def test_sin_bypass_legible_queda_sin_comprobar_y_no_es_fallo(self):
+        # Un token de solo lectura no ve bypass_actors (la API no lo devuelve, o lo devuelve null).
+        for quitar in (True, False):
+            with self.subTest(quitar=quitar):
+                r = copy.deepcopy(PROTEGIDO)
+                if quitar:
+                    del r["bypass_actors"]
+                else:
+                    r["bypass_actors"] = None
+                self.assertEqual(revisar_proteccion("dueno/publico", "main", [r]),
+                                 ([], ["ruleset 1: no se pueden leer sus actores con bypass"]))
+
+    def test_sin_bypass_legible_y_otro_fallo_es_fallo(self):
         r = copy.deepcopy(PROTEGIDO)
         del r["bypass_actors"]
+        r["enforcement"] = "disabled"
         self.assertEqual(revisar_proteccion("dueno/publico", "main", [r]),
-                         ["ruleset 1: no se pueden leer sus actores con bypass"])
+                         (["ruleset 1: no está activo; no se pueden leer sus actores con bypass"], []))
+
+    def test_uno_bueno_gana_a_uno_sin_comprobar(self):
+        dudoso = copy.deepcopy(PROTEGIDO)
+        del dudoso["bypass_actors"]
+        self.assertEqual(revisar_proteccion("dueno/publico", "main", [dudoso, dict(PROTEGIDO, id=2)]), ([], []))
 
     def test_sin_rulesets_o_con_uno_bueno_entre_varios(self):
-        self.assertEqual(revisar_proteccion("dueno/publico", "main", []), ["no tiene ningún ruleset"])
+        self.assertEqual(revisar_proteccion("dueno/publico", "main", []), (["no tiene ningún ruleset"], []))
         malo = dict(copy.deepcopy(PROTEGIDO), id=2, enforcement="disabled")
-        self.assertEqual(revisar_proteccion("dueno/publico", "main", [malo, PROTEGIDO]), [])
+        self.assertEqual(revisar_proteccion("dueno/publico", "main", [malo, PROTEGIDO]), ([], []))
 
 
 class Issue(unittest.TestCase):
@@ -225,22 +268,34 @@ class Issue(unittest.TestCase):
         self.assertIn("Nada sin registrar.", cuerpo_issue([], {}, "a", "b"))
 
 
+CABEZA = "c" * 40
+REVISADO = "r" * 40
+
+
 class Recolectar(unittest.TestCase):
-    def api(self, publico=False, paginas=1):
-        lista = [{"sha": f"{n:040x}", "author": {"login": "dueno"}, "parents": [{}],
+    def api(self, publico=False, paginas=1, compare=None, archivos=1):
+        lista = [{"sha": f"{n:040x}", "author": {"login": "dueno"}, "committer": {"login": "web-flow"}, "parents": [{}],
                   "commit": {"author": {"date": "2026-12-01T10:00:00Z"}, "message": BIEN}} for n in range(150)]
         respuestas = {
             f"/repos/{REPO}": {"default_branch": "main", "private": not publico,
                                "visibility": "public" if publico else "private"},
-            f"/repos/{REPO}/commits?sha=main&since=2026-12-01T00:00:00Z&per_page=100&page=1": lista[:100],
-            f"/repos/{REPO}/commits?sha=main&since=2026-12-01T00:00:00Z&per_page=100&page=2": lista[100:],
+            f"/repos/{REPO}/commits/main": {"sha": CABEZA},
+            f"/repos/{REPO}/commits?sha={CABEZA}&since=2026-12-01T00:00:00Z&per_page=100&page=1": lista[:100],
+            f"/repos/{REPO}/commits?sha={CABEZA}&since=2026-12-01T00:00:00Z&per_page=100&page=2": lista[100:],
             f"/repos/{REPO}/rulesets?per_page=100&page=1": [{"id": 1}],
             f"/repos/{REPO}/rulesets/1": PROTEGIDO,
         }
+        base = f"/repos/{REPO}/compare/{REVISADO}...{CABEZA}?per_page=100"
+        if compare == "404":
+            respuestas[f"{base}&page=1"] = None
+        elif compare:
+            respuestas[f"{base}&page=1"] = {"status": compare, "total_commits": 150, "commits": lista[:100]}
+            respuestas[f"{base}&page=2"] = {"status": compare, "total_commits": 150, "commits": lista[100:]}
         for c in lista:
             respuestas[f"/repos/{REPO}/commits/{c['sha']}/pulls"] = [
                 {"number": 9, "merged_at": "x", "base": {"ref": "main"}, "title": "t", "body": "b"}]
-            respuestas[f"/repos/{REPO}/commits/{c['sha']}"] = {"files": [{"filename": "identidad/a.md"}]}
+            respuestas[f"/repos/{REPO}/commits/{c['sha']}"] = {"files": [{"filename": f"identidad/{i}.md"}
+                                                                          for i in range(archivos)]}
         pedidas = []
 
         def pedir(ruta):
@@ -248,20 +303,54 @@ class Recolectar(unittest.TestCase):
             return respuestas[ruta]
         return pedir, pedidas
 
-    def test_pagina_y_no_pide_archivos_sin_excepciones(self):
+    def test_primera_pasada_pagina_desde_la_fecha_y_no_pide_archivos_sin_excepciones(self):
         pedir, pedidas = self.api()
-        rama, commits, prs_de, publico, rulesets = recolectar(pedir, REPO, "2026-12-01T00:00:00Z")
-        self.assertEqual((rama, len(commits), publico, rulesets), ("main", 150, False, None))
-        self.assertEqual(prs_de[commits[0]["sha"]][0]["base"], "main")
-        self.assertNotIn("archivos", commits[0])
-        self.assertFalse(any(p.endswith(commits[0]["sha"]) for p in pedidas))
+        r = recolectar(pedir, REPO, "2026-12-01T00:00:00Z")
+        self.assertEqual((r["rama"], r["cabeza"], len(r["commits"]), r["publico"], r["rulesets"], r["reescrita"]),
+                         ("main", CABEZA, 150, False, None, False))
+        self.assertEqual(r["prs_de"][r["commits"][0]["sha"]][0]["base"], "main")
+        self.assertEqual((r["commits"][0]["autor"], r["commits"][0]["committer"]), ("dueno", "web-flow"))
+        self.assertNotIn("archivos", r["commits"][0])
+        self.assertFalse(any(p.endswith(r["commits"][0]["sha"]) for p in pedidas))
 
     def test_con_excepciones_pide_archivos_y_en_publicos_los_rulesets(self):
         pedir, _ = self.api(publico=True)
-        _, commits, _, publico, rulesets = recolectar(pedir, REPO, "2026-12-01T00:00:00Z", EXC)
-        self.assertEqual(commits[0]["archivos"], ["identidad/a.md"])
-        self.assertTrue(publico)
-        self.assertEqual(rulesets, [PROTEGIDO])
+        r = recolectar(pedir, REPO, "2026-12-01T00:00:00Z", EXC)
+        self.assertEqual(r["commits"][0]["archivos"], ["identidad/0.md"])
+        self.assertTrue(r["publico"])
+        self.assertEqual(r["rulesets"], [PROTEGIDO])
+
+    def test_con_300_archivos_no_se_sabe_si_faltan(self):
+        pedir, _ = self.api(archivos=300)
+        self.assertIsNone(recolectar(pedir, REPO, "2026-12-01T00:00:00Z", EXC)["commits"][0]["archivos"])
+
+    def test_desde_el_ultimo_sha_revisado_solo_lo_nuevo_aunque_lleve_fecha_vieja(self):
+        pedir, pedidas = self.api(compare="ahead")
+        r = recolectar(pedir, REPO, "2026-12-09T00:00:00Z", revisado=REVISADO)
+        self.assertEqual((len(r["commits"]), r["reescrita"]), (150, False))
+        self.assertFalse(any("since=" in p for p in pedidas))     # la fecha de los commits no cuenta
+
+    def test_nada_nuevo(self):
+        pedir, pedidas = self.api()
+        r = recolectar(pedir, REPO, "2026-12-01T00:00:00Z", revisado=CABEZA)
+        self.assertEqual((r["commits"], r["reescrita"]), ([], False))
+        self.assertFalse(any("compare" in p or "since=" in p for p in pedidas))
+
+    def test_historia_reescrita(self):
+        for compare in ("diverged", "behind"):
+            with self.subTest(compare):
+                pedir, _ = self.api(compare=compare)
+                r = recolectar(pedir, REPO, "2026-12-01T00:00:00Z", revisado=REVISADO)
+                self.assertTrue(r["reescrita"])
+                self.assertEqual(len(r["commits"]), 150)
+        pedir, pedidas = self.api(compare="404")               # el sha revisado ya no existe: desde la fecha
+        r = recolectar(pedir, REPO, "2026-12-01T00:00:00Z", revisado=REVISADO)
+        self.assertEqual((r["reescrita"], len(r["commits"])), (True, 150))
+        self.assertTrue(any("since=2026-12-01" in p for p in pedidas))
+
+    def test_repo_que_el_token_no_ve(self):
+        with self.assertRaises(LookupError):
+            recolectar(lambda ruta: None, REPO, "2026-12-01T00:00:00Z")
 
 
 if __name__ == "__main__":
