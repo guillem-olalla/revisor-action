@@ -65,6 +65,19 @@ class Commits(unittest.TestCase):
         self.assertEqual(revisar_commit(REPO, "main", commit(), [pr(cuerpo="arreglo")]),
                          ["su PR (#5) no cita una issue de AI-Brain"])
 
+    def test_lo_citado_en_el_relevo_no_registra_el_cambio(self):
+        # AI-Brain#173: ni como issue del PR ni entre las que se comprueban.
+        relevo = "\n\n## Relevo\n\n- **Siguiente paso:** guillem-olalla/AI-Brain#21\n"
+        self.assertEqual(revisar_commit(REPO, "main", commit(), [pr(cuerpo="arreglo" + relevo)]),
+                         ["su PR (#5) no cita una issue de AI-Brain"])
+        con_issue = pr(cuerpo="Closes guillem-olalla/AI-Brain#60" + relevo)
+        issues = {60: {"closed_at": "2026-11-01T00:00:00Z"}, 21: {"closed_at": None}}
+        self.assertEqual(revisar_commit(REPO, "main", commit(), [con_issue], issues=issues),
+                         ["ninguna issue citada por su PR (#5) existía abierta al fusionar"])
+        pedidas = []
+        recolectar_issues(lambda ruta: pedidas.append(ruta) or {"closed_at": None}, REPO, {"a": [con_issue]})
+        self.assertEqual(pedidas, ["/repos/guillem-olalla/AI-Brain/issues/60"])
+
     def test_cita_corta_solo_vale_en_ai_brain(self):
         self.assertEqual(revisar_commit("guillem-olalla/AI-Brain", "main", commit(), [pr(cuerpo="Closes #60")]), [])
         self.assertTrue(revisar_commit(REPO, "main", commit(), [pr(cuerpo="Closes #60")]))

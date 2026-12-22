@@ -96,9 +96,9 @@ Todas las claves estan documentadas con notas `_nota_*` dentro de cada `config.j
 | `carpetas_vigiladas` | Carpetas donde solo entran ciertas extensiones de binario. Opcional. |
 | `extensiones_binarias` | Extensiones que no se leen como texto. |
 
-## Check "PR con issue" (AI-Brain#55)
+## Check "PR con issue" y relevo (AI-Brain#55 y AI-Brain#173)
 
-Distinto del revisor: este **sí falla**. Es la puerta del paso 1.3 de la F1 (guillem-olalla/AI-Brain#55).
+Distinto del revisor: este **sí falla**. Es la puerta del paso 1.3 de la F1 (guillem-olalla/AI-Brain#55) y exige el relevo (guillem-olalla/AI-Brain#173).
 
 **Falla si:**
 - el PR no cita una issue de AI-Brain como `guillem-olalla/AI-Brain#n`, en el título o en el cuerpo (en el propio AI-Brain vale también `#n`);
@@ -109,6 +109,33 @@ Distinto del revisor: este **sí falla**. Es la puerta del paso 1.3 de la F1 (gu
 | `Issue` | `^guillem-olalla/AI-Brain#[1-9][0-9]*$` |
 | `Actor` | `^(persona/[A-Za-z0-9-]{1,39}\|agente/[a-z0-9][a-z0-9-]{0,62} \([A-Za-z0-9-]{1,39}\))$` |
 | `Sesion` | `^(claude-code\|opencode\|codex\|antigravity\|actions\|mcp\|manual)/[A-Za-z0-9._:/-]{1,200}$` |
+
+**Y falla si el cuerpo del PR no trae su relevo** (guillem-olalla/AI-Brain#173), que AI-Brain copia a la issue:
+- una sola sección `## Relevo`, que acaba en el siguiente encabezado de nivel 1 o 2, en una línea `---` o al final. En un comentario HTML o en un bloque de código no cuenta;
+- los siete campos con contenido: De, Para, Objetivo, Artefactos, Decisiones, Preguntas abiertas y Siguiente paso. El valor puede ir en las líneas siguientes y «ninguna» vale;
+- la línea `Sesion: <motor>/<id>`, con la gramática de la tabla;
+- fuera del relevo, `Parte de` o una palabra de cierre (`Closes`, `Fixes`, `Resolves`) con la issue de AI-Brain. En AI-Brain vale `#n`; en los demás, solo `guillem-olalla/AI-Brain#n`. `Refs` no vale;
+- dentro del relevo, ninguna palabra de cierre seguida de una issue, porque GitHub la cerraría al fusionar.
+
+Lo que el relevo cita no cuenta como issue del PR, tampoco para el fusionador ni para el detector. Si falta algo, el resumen del job dice qué y da esta plantilla, sin copiar nada del PR; al editar la descripción, el check se relanza:
+
+```markdown
+Parte de guillem-olalla/AI-Brain#<n>
+
+## Relevo
+
+- **De:** <quién lo deja: motor y sesión>
+- **Para:** <quién sigue>
+- **Objetivo:** <qué se quería conseguir>
+- **Artefactos:** <PR, commits, archivos, runs>
+- **Decisiones:** <qué se ha decidido, o «ninguna»>
+- **Preguntas abiertas:** <qué falta por saber, o «ninguna»>
+- **Siguiente paso:** <qué toca ahora y a quién>
+
+Sesion: <motor>/<id>
+
+---
+```
 
 **Que la issue exista y esté abierta: desde la S2.** Decisión del 2026-12-09:
 - Hasta entonces el check valida solo el **formato** de la cita y de los trailers, y el resumen del job dice que la issue no se ha comprobado.
@@ -139,8 +166,10 @@ permissions:
 
 jobs:
   pr-con-issue:
-    uses: guillem-olalla/revisor-action/.github/workflows/pr-con-issue.yml@v2
+    uses: guillem-olalla/revisor-action/.github/workflows/pr-con-issue.yml@<sha completo de un commit de main>
 ```
+
+Se fija por **SHA**, no por tag: `@v2` es la versión anterior al relevo. El workflow, a su vez, llama a la action en el SHA del commit que trae su código, y `test.yml` falla si `pr_con_issue.py` o `pr-con-issue/` difieren de ese SHA. Para cambiar el check: un commit con el código y otro, en el mismo PR, que ponga su SHA en `.github/workflows/pr-con-issue.yml`.
 
 El check sale en GitHub como **`pr-con-issue / validar`**.
 
@@ -170,6 +199,7 @@ Los hallazgos llevan repo, sha, autor, fecha y motivos; nunca mensajes de commit
 
 ## Versionado
 
+- El check `pr-con-issue` se fija por SHA (ver su sección). Lo que sigue es para el revisor.
 - Los consumidores fijan un tag (`@v1`), nunca `@main`.
 - **Un tag publicado no se mueve.** Si `v1` se moviera, un cambio llegaria a los cinco repos a la vez sin que nadie lo pidiera, que es justo lo que el tag evita.
 - Un cambio sale como tag nuevo (`v2`, `v3`...) cuando `test.yml` esta verde en `main`. Despues se sube el tag en cada consumidor con su propio PR, y su workflow lo prueba antes del merge.
@@ -178,7 +208,7 @@ Los hallazgos llevan repo, sha, autor, fecha y motivos; nunca mensajes de commit
 
 ```bash
 python3 test_revisor.py       # gate test: determinista, sin red, menos de 1 s
-python3 test_pr_con_issue.py  # gate test del check de la AI-Brain#55
+python3 test_pr_con_issue.py  # gate test del check de la AI-Brain#55 y del relevo (AI-Brain#173)
 python3 test_sin_registro.py  # núcleo del detector sin-registro (AI-Brain#60)
 python3 test_fusionador.py    # fusionador en serie (AI-Brain#59)
 ```

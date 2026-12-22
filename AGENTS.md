@@ -1,6 +1,6 @@
 # AGENTS.md: revisor-action
 
-Dos piezas que usan los demás repos de Guillem fijadas por tag: el revisor informativo de PRs (composite action, `revisor.py`) y el check obligatorio `pr-con-issue / validar` (workflow reutilizable `.github/workflows/pr-con-issue.yml`, lógica en `pr_con_issue.py`). Un error aquí llega a todos los consumidores en cuanto suben de tag, y un check obligatorio roto bloquea los merges de los repos con ruleset.
+Dos piezas que usan los demás repos de Guillem: el revisor informativo de PRs (composite action, `revisor.py`), fijado por tag, y el check obligatorio `pr-con-issue / validar` (workflow reutilizable `.github/workflows/pr-con-issue.yml`, lógica en `pr_con_issue.py`), fijado por SHA. Un error aquí llega a todos los consumidores en cuanto suben de versión, y un check obligatorio roto bloquea los merges de los repos con ruleset.
 
 ## Cómo se testea
 
@@ -12,13 +12,15 @@ python3 test_fusionador.py
 ```
 
 - Son deterministas, sin red y de menos de 1 s.
+- `pr_con_issue.py` pide también el relevo en el cuerpo del PR (guillem-olalla/AI-Brain#173): las reglas, en su cabecera. AI-Brain copia ese relevo a su issue con la misma gramática (`scripts/relevos.py`): si cambia aquí, cambia allí. Lo citado dentro del relevo no cuenta en `issues_citadas`, que usan también `fusionador.py` y `sin_registro.py`.
 - `sin_registro.py` es el núcleo del detector nocturno de cambios sin registrar (guillem-olalla/AI-Brain#60): usa la gramática de `pr_con_issue.py`, revisa commits, rulesets y, si se le dan, si la issue citada estaba abierta al fusionar, con respuestas de la API que se le pasan, y nunca copia contenido a sus hallazgos. Revisa desde el sha de la última pasada correcta (`compare`), no desde una fecha, y separa la protección «sin comprobar» (un token de solo lectura no ve `bypass_actors`) de la que falla. Lo ejecuta el workflow `sin-registro.yml` de AI-Brain, que lo fija por SHA: un cambio aquí no le llega hasta que AI-Brain sube ese SHA con su PR, y su forma (`recolectar` devuelve un dict, `revisar_proteccion` un par) es la que usa `scripts/detector_sin_registro.py` de AI-Brain.
 - `fusionador.py` decide la acción de cada pasada del fusionador en serie (guillem-olalla/AI-Brain#59), con la regla de fusión de guillem-olalla/AI-Brain#125 y el OK de guillem-olalla/AI-Brain#132: rechazar con motivo, actualizar, activar la fusión automática de GitHub con merge commit y el sha revisado, o esperar, de un PR en un PR. Un PR de riesgo alto sin el OK (`ok_de`: un Approve vigente de la cuenta de Guillem sobre el sha de cabeza, que no vale si el PR lo abrió esa misma cuenta) no se toca ni bloquea la cola. `riesgo_de` da el riesgo de un PR (sus issues y la regla de rutas, que solo sube) y `riesgo_de_issue` el de una issue (sus etiquetas `riesgo:*` y su cuerpo; solo lo baja Guillem); son las mismas que usará el check `riesgo`. Nadie fusiona con la API. Todavía no lo ejecuta ningún workflow: eso espera a la GitHub App (guillem-olalla/AI-Brain#23).
-- CI: `test.yml` los corre en cada push y PR a `main` (`test_pr_con_issue.py` también en Windows), y `pr-con-issue-propio.yml` pasa el check sobre los PR de este repo.
+- CI: `test.yml` los corre en cada push y PR a `main` (`test_pr_con_issue.py` también en Windows) y falla si el código del check no es el del SHA que llama su workflow, y `pr-con-issue-propio.yml` pasa el check sobre los PR de este repo.
 
 ## Qué no se toca
 
-- **Un tag publicado no se mueve.** Los consumidores fijan `@v1` o `@v2`, nunca `@main`. Un cambio sale como tag nuevo cuando `test.yml` está verde en `main`, y cada consumidor sube de tag con su propio PR. Publicar un tag lo decide Guillem.
+- **El check `pr-con-issue` se fija por SHA** (guillem-olalla/AI-Brain#173): cada consumidor llama al workflow en un SHA de `main`, y el workflow llama a su action en el SHA del commit que trae el código. Si cambias `pr_con_issue.py` o `pr-con-issue/`, haz un commit con el código y, en el mismo PR, otro que ponga el SHA del primero en `pr-con-issue.yml`: `test.yml` falla si no coinciden. Tiene que entrar con commit de merge, que conserva ese SHA. Después, cada consumidor sube el suyo con su PR. `@v2` es la versión anterior al relevo y no se mueve.
+- **Un tag publicado no se mueve.** El revisor se fija por tag (`@v1`), nunca por `@main`. Un cambio suyo sale como tag nuevo cuando `test.yml` está verde en `main`, y cada consumidor sube de tag con su propio PR. Publicar un tag lo decide Guillem.
 - **El nombre del check** (`pr-con-issue / validar`): los rulesets lo exigen por nombre exacto. Cambiarlo deja los PR de esos repos esperando un check que no llega.
 - **El revisor nunca bloquea el merge:** comenta, y su job termina en success.
 - **Sin secretos en el workflow reutilizable.** El check por PR solo valida el formato. Que la issue citada exista y esté abierta lo comprueban el fusionador antes de fusionar y el detector después (`sin_registro.recolectar_issues`), por decisión de Guillem del 2026-12-14 (guillem-olalla/AI-Brain#55). El input `issues-token` del workflow sigue ahí para no romper la interfaz publicada, pero ningún consumidor lo usa.
@@ -26,4 +28,4 @@ python3 test_fusionador.py
 
 ## Issues
 
-Las issues viven en guillem-olalla/AI-Brain: rama `<n>-slug` y trailers `Issue`, `Actor` y `Sesion` en cada commit. Las de este repo: guillem-olalla/AI-Brain#55 (check «PR con issue» y trailers), guillem-olalla/AI-Brain#60 (detector sin-registro), guillem-olalla/AI-Brain#59 (fusionador en serie), guillem-olalla/AI-Brain#15 (revisor y check del mapa como checks obligatorios) y guillem-olalla/AI-Brain#36 (repos públicos y escaneo del historial).
+Las issues viven en guillem-olalla/AI-Brain: rama `<n>-slug` y trailers `Issue`, `Actor` y `Sesion` en cada commit. Las de este repo: guillem-olalla/AI-Brain#55 (check «PR con issue» y trailers), guillem-olalla/AI-Brain#173 (relevo exigido en el PR), guillem-olalla/AI-Brain#60 (detector sin-registro), guillem-olalla/AI-Brain#59 (fusionador en serie), guillem-olalla/AI-Brain#15 (revisor y check del mapa como checks obligatorios) y guillem-olalla/AI-Brain#36 (repos públicos y escaneo del historial).

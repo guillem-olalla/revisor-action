@@ -4,7 +4,16 @@
 """
 import unittest
 
-from pr_con_issue import errores_commit, issues_citadas, trailers, validar
+import json
+import os
+import re
+import tempfile
+from pathlib import Path
+from unittest import mock
+
+import pr_con_issue
+from pr_con_issue import (CAMPOS_RELEVO, PLANTILLA, errores_commit, errores_relevo, informe, issues_citadas,
+                          issues_enlazadas, trailers, validar)
 
 BIEN = """Asunto del commit
 
@@ -147,6 +156,131 @@ class Validar(unittest.TestCase):
     def test_cita_en_el_titulo_vale(self):
         self.assertEqual(validar("Arreglo (guillem-olalla/AI-Brain#55)", "", "guillem-olalla/atlas",
                                  [commit(BIEN)], abiertas), [])
+
+
+# ---------- relevo en el cuerpo del PR (AI-Brain#173) ----------
+
+RELEVO = """## Relevo
+
+- **De:** sesión de prueba
+- **Para:** la siguiente
+- **Objetivo:** probar el check
+- **Artefactos:** guillem-olalla/atlas#4 y guillem-olalla/AI-Brain#8
+- **Decisiones:** ninguna
+- **Preguntas abiertas:** ninguna
+- **Siguiente paso:** seguir con guillem-olalla/AI-Brain#21
+
+Sesion: claude-code/abc-123
+"""
+CUERPO = f"Qué hace.\n\nParte de guillem-olalla/AI-Brain#173.\n\n{RELEVO}\n---\nPie.\n"
+ATLAS = "guillem-olalla/atlas"
+AB = "guillem-olalla/AI-Brain"
+
+# Cuerpos de PR de ejemplo: nombre -> (repo, cuerpo, trozos que tienen que salir en los errores; [] = pasa).
+EJEMPLOS = {
+    "completo": (ATLAS, CUERPO, []),
+    "completo en AI-Brain con la forma corta": (AB, CUERPO.replace("guillem-olalla/AI-Brain#173", "#173"), []),
+    "relevo al final, sin «---»": (ATLAS, f"Closes guillem-olalla/AI-Brain#173\n\n{RELEVO}", []),
+    "relevo que acaba en otro encabezado": (ATLAS, f"{RELEVO}\n# Enlaces\nFixes guillem-olalla/AI-Brain#173", []),
+    "un encabezado de nivel 3 no lo acaba": (ATLAS, CUERPO.replace("- **Decisiones:**", "### Detalle\n- **Decisiones:**"), []),
+    "etiquetas sin negrita": (ATLAS, CUERPO.replace("- **", "").replace(":**", ":"), []),
+    "CRLF": (ATLAS, CUERPO.replace("\n", "\r\n"), []),
+    "valores en las líneas siguientes": (ATLAS, CUERPO.replace(
+        "- **Artefactos:** guillem-olalla/atlas#4 y guillem-olalla/AI-Brain#8",
+        "- **Artefactos:**\n\n  - guillem-olalla/atlas#4\n  - un run"), []),
+    "sin relevo": (ATLAS, "Parte de guillem-olalla/AI-Brain#173", ["falta la sección «## Relevo»"]),
+    "cuerpo vacío": (ATLAS, None, ["falta la sección «## Relevo»", "falta, fuera del relevo"]),
+    "campo vacío": (ATLAS, CUERPO.replace("**Decisiones:** ninguna", "**Decisiones:**"), ["«Decisiones» está vacío"]),
+    "campo que falta": (ATLAS, CUERPO.replace("- **Para:** la siguiente\n", ""), ["falta el campo «Para»"]),
+    "último campo vacío: la Sesion no lo llena": (ATLAS, CUERPO.replace(
+        "**Siguiente paso:** seguir con guillem-olalla/AI-Brain#21", "**Siguiente paso:**"), ["«Siguiente paso» está vacío"]),
+    "campo con solo signos": (ATLAS, CUERPO.replace("**Decisiones:** ninguna", "**Decisiones:** …"), ["«Decisiones» está vacío"]),
+    "campo con solo un comentario": (ATLAS, CUERPO.replace("**Decisiones:** ninguna", "**Decisiones:** <!-- nada -->"),
+                                     ["«Decisiones» está vacío"]),
+    "plantilla sin rellenar": (ATLAS, PLANTILLA.replace("#<n>", "#173"),
+                               [f"«{c}» está vacío" for c in CAMPOS_RELEVO] + ["«Sesion» no cumple la gramática"]),
+    "dos relevos": (ATLAS, f"{CUERPO}\n{RELEVO}", ["hay 2 secciones «## Relevo»"]),
+    "relevo en un bloque de código": (ATLAS, f"Parte de guillem-olalla/AI-Brain#173\n\n```\n{RELEVO}```\n",
+                                      ["falta la sección «## Relevo»"]),
+    "relevo en un bloque con ~~~ y etiqueta": (ATLAS, f"Parte de guillem-olalla/AI-Brain#173\n\n~~~~md\n~~~\n{RELEVO}~~~~\n",
+                                               ["falta la sección «## Relevo»"]),
+    "relevo en un comentario": (ATLAS, f"Parte de guillem-olalla/AI-Brain#173\n\n<!--\n{RELEVO}-->\n",
+                                ["falta la sección «## Relevo»"]),
+    "otro relevo en código no cuenta como segundo": (ATLAS, f"{CUERPO}\n```\n{RELEVO}```\n", []),
+    "sin Sesion": (ATLAS, CUERPO.replace("Sesion: claude-code/abc-123\n", ""), ["falta la línea «Sesion"]),
+    "Sesion con otro motor": (ATLAS, CUERPO.replace("claude-code/abc-123", "gpt/abc"), ["«Sesion» no cumple la gramática"]),
+    "sin «Parte de»": (ATLAS, CUERPO.replace("Parte de ", "Refs "), ["falta, fuera del relevo"]),
+    "«Parte de» solo dentro del relevo": (ATLAS, RELEVO.replace("probar el check", "Parte de guillem-olalla/AI-Brain#173"),
+                                          ["falta, fuera del relevo"]),
+    "forma corta fuera de AI-Brain": (ATLAS, CUERPO.replace("guillem-olalla/AI-Brain#173", "#173"), ["falta, fuera del relevo"]),
+    "«Parte de» en un comentario": (ATLAS, CUERPO.replace("Parte de guillem-olalla/AI-Brain#173.",
+                                                          "<!-- Parte de guillem-olalla/AI-Brain#173 -->"), ["falta, fuera del relevo"]),
+}
+for _cierre in ("Closes #21", "fixed guillem-olalla/AI-Brain#21", "Resolves: #21", "close GH-21",
+                "Fixes https://github.com/guillem-olalla/AI-Brain/issues/21"):
+    EJEMPLOS[f"palabra de cierre dentro del relevo: {_cierre}"] = (
+        ATLAS, CUERPO.replace("probar el check", _cierre), ["hay una palabra de cierre"])
+EJEMPLOS["palabra de cierre sin issue, o en `código`, dentro del relevo"] = (
+    ATLAS, CUERPO.replace("probar el check", "fixes varios; el PR lleva `Closes #21`"), [])
+
+
+class Relevo(unittest.TestCase):
+    def test_ejemplos(self):
+        for nombre, (repo, cuerpo, esperado) in EJEMPLOS.items():
+            with self.subTest(nombre):
+                errores = errores_relevo("Un título", cuerpo, repo)
+                self.assertEqual(len(errores), len(esperado), errores)
+                for trozo in esperado:
+                    self.assertTrue(any(trozo in e for e in errores), (trozo, errores))
+
+    def test_la_cita_de_la_issue_puede_ir_en_el_titulo(self):
+        self.assertEqual(errores_relevo("Algo (parte de guillem-olalla/AI-Brain#173)", RELEVO, ATLAS), [])
+
+    def test_las_citas_del_relevo_no_son_issues_del_pr(self):
+        self.assertEqual(issues_citadas(CUERPO, ATLAS), {173})
+        self.assertEqual(issues_citadas(CUERPO, AB), {173})
+        self.assertEqual(issues_citadas(RELEVO, ATLAS), set())
+        self.assertEqual(issues_enlazadas(CUERPO, ATLAS), {173})
+        # Un relevo en un bloque de código no es el relevo: sus citas cuentan como antes.
+        self.assertEqual(issues_citadas(f"```\n{RELEVO}```", ATLAS), {8, 21})
+
+    def test_issues_enlazadas_son_varias_y_no_las_citas_de_pasada(self):
+        texto = "Parte de #1. Closes #2, como en #3. Fixes otro/repo#4. `Closes #5`"
+        self.assertEqual(issues_enlazadas(texto, AB), {1, 2})
+        self.assertEqual(issues_enlazadas(texto, ATLAS), set())
+
+
+class Informe(unittest.TestCase):
+    def test_con_faltas_da_la_plantilla_y_no_copia_el_pr(self):
+        cuerpo = CUERPO.replace("**Decisiones:** ninguna", "**Decisiones:**").replace("la siguiente", "dato-privado")
+        texto = informe(4, ATLAS, 1, [], errores_relevo("titulo-privado", cuerpo, ATLAS), False)
+        self.assertIn("«Decisiones» está vacío", texto)
+        self.assertIn(PLANTILLA.strip(), texto)
+        self.assertNotIn("privado", texto)
+
+    def test_el_readme_da_la_misma_plantilla(self):
+        self.assertIn(f"```markdown\n{PLANTILLA}```", (Path(__file__).parent / "README.md").read_text(encoding="utf-8"))
+
+    def test_sin_faltas_no_hay_plantilla(self):
+        texto = informe(4, ATLAS, 1, [], [], False)
+        self.assertIn("todo en orden", texto)
+        self.assertNotIn("## Relevo", texto)
+
+    def test_la_plantilla_rellena_pasa(self):
+        relleno = re.sub(r"<motor>/<id>", "manual/1", PLANTILLA.replace("#<n>", "#173"))
+        self.assertEqual(errores_relevo("x", re.sub(r"<[^>]+>", "algo", relleno), ATLAS), [])
+
+    def test_main_falla_sin_relevo_y_pasa_con_el(self):
+        for cuerpo, codigo in (("Parte de guillem-olalla/AI-Brain#173", 1), (CUERPO, 0)):
+            with self.subTest(codigo=codigo), tempfile.TemporaryDirectory() as t:
+                evento, resumen = Path(t) / "evento.json", Path(t) / "resumen.md"
+                evento.write_text(json.dumps({"pull_request": {"number": 4, "title": "x", "body": cuerpo}}), encoding="utf-8")
+                entorno = {"GITHUB_EVENT_PATH": str(evento), "GITHUB_REPOSITORY": ATLAS, "GITHUB_TOKEN": "x",
+                           "GITHUB_STEP_SUMMARY": str(resumen), "ISSUES_TOKEN": ""}
+                with mock.patch.dict(os.environ, entorno), mock.patch("builtins.print"), \
+                        mock.patch.object(pr_con_issue, "commits_del_pr", return_value=[commit(BIEN)]):
+                    self.assertEqual(pr_con_issue.main(), codigo)
+                self.assertEqual("## Relevo" in resumen.read_text(encoding="utf-8"), bool(codigo))
 
 
 if __name__ == "__main__":

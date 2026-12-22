@@ -68,6 +68,16 @@ class Siguiente(unittest.TestCase):
                 p = pr(checks={"tests": c, "pr-con-issue / validar": "success"})
                 self.assertEqual(siguiente(REPO, [p], REQ, ABIERTA)["accion"], "rechazar")
 
+    def test_lo_citado_en_el_relevo_no_es_la_issue_del_pr(self):
+        # AI-Brain#173: el relevo cita otras tareas. Una abierta ahí no salva a un PR cuya issue está cerrada, y un PR
+        # que solo cita issues en su relevo no cita ninguna.
+        relevo = "\n\n## Relevo\n\n- **Siguiente paso:** guillem-olalla/AI-Brain#21\n"
+        estado = {59: "cerrada", 21: "abierta"}.get
+        r = siguiente(REPO, [pr(cuerpo="Closes guillem-olalla/AI-Brain#59" + relevo)], REQ, estado)
+        self.assertEqual((r["accion"], r["motivo"]), ("rechazar", "ninguna de sus issues de AI-Brain está abierta (#59)"))
+        r = siguiente(REPO, [pr(cuerpo="Algo" + relevo)], REQ, estado)
+        self.assertEqual((r["accion"], r["motivo"]), ("rechazar", "no cita una issue de AI-Brain"))
+
     def test_rechazos(self):
         casos = {"es un borrador": pr(draft=True), "va a otra, no a main": pr(base="otra"),
                  "tiene conflictos con main": pr(conflicto=True)}
