@@ -17,6 +17,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # El workflow reutilizable llama a su action por SHA (guillem-olalla/AI-Brain#173): si el codigo
+      # cambia y el SHA no, los consumidores correrian el check viejo sin que nadie lo viera.
+      - name: El check llama al SHA que trae el codigo de esta rama
+        run: |
+          sha=$(sed -nE 's|^ *- uses: guillem-olalla/revisor-action/pr-con-issue@([0-9a-f]{40})$|\1|p' .github/workflows/pr-con-issue.yml)
+          if [ -z "$sha" ]; then echo "::error::pr-con-issue.yml no llama a la action por SHA"; exit 1; fi
+          git fetch --no-tags --depth=1 origin "$sha"
+          if git diff --quiet "$sha" HEAD -- pr_con_issue.py pr-con-issue/; then echo "al dia: $sha"; exit 0; fi
+          echo "::error::pr_con_issue.py o pr-con-issue/ difieren de $sha: sube el SHA en .github/workflows/pr-con-issue.yml"
+          exit 1
       - name: test_revisor.py
         run: python3 test_revisor.py
       - name: test_pr_con_issue.py

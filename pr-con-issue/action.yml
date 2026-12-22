@@ -1,10 +1,10 @@
-# Check "PR con issue" (guillem-olalla/AI-Brain#55). A diferencia del revisor, este SI hace
+# Check "PR con issue" (guillem-olalla/AI-Brain#55) y relevo exigido (guillem-olalla/AI-Brain#173). A diferencia del revisor, este SI hace
 # fallar al job: es la puerta del paso 1.3. Se usa desde el workflow reutilizable
 # .github/workflows/pr-con-issue.yml de este repo, no directamente.
 #
 # La logica vive en ../pr_con_issue.py (con su gate test test_pr_con_issue.py).
 name: pr-con-issue
-description: Falla si el PR no cita una issue de guillem-olalla/AI-Brain que exista o si un commit no lleva Issue, Actor y Sesion.
+description: Falla si el PR no enlaza una issue de guillem-olalla/AI-Brain, si su cuerpo no trae el relevo completo o si un commit no lleva Issue, Actor y Sesion.
 
 inputs:
   github-token:

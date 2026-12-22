@@ -1,9 +1,11 @@
-# Workflow reutilizable del check "PR con issue" (guillem-olalla/AI-Brain#55, paso 1.3).
-# Cada repo del manifiesto lo llama por tag desde su .github/workflows/pr-con-issue.yml.
+# Workflow reutilizable del check "PR con issue" (guillem-olalla/AI-Brain#55, paso 1.3) y del relevo
+# exigido en el cuerpo del PR (guillem-olalla/AI-Brain#173).
+# Cada repo del manifiesto lo llama por SHA desde su .github/workflows/pr-con-issue.yml. @v2 es la
+# version anterior al relevo.
 # El nombre del check en GitHub es "<job del consumidor> / validar"; con el job del ejemplo
 # del README, "pr-con-issue / validar". Ese es el nombre que pide el ruleset.
 #
-# Hasta la S2 valida solo el formato: la cita de la issue y los trailers. Que la issue exista y
+# Hasta la S2 valida solo el formato: la cita de la issue, el relevo y los trailers. Que la issue exista y
 # este abierta se activa con el token de la GitHub App (AI-Brain#23): un paso que lo genere y lo
 # pase en issues-token. No usa ningun secreto de los repos consumidores.
 name: pr-con-issue
@@ -17,7 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # El tag de la action va con el de este workflow: al publicar v3, se cambian los dos.
-      - uses: guillem-olalla/revisor-action/pr-con-issue@v2
+      # El SHA del commit que trae pr_con_issue.py y pr-con-issue/. Si cambian, se sube aqui en el mismo
+      # PR, en un commit posterior: test.yml falla si el codigo de la rama no es el de este SHA.
+      - uses: guillem-olalla/revisor-action/pr-con-issue@0ca14a8ee252c50ded3b5f86e92665f739458686
         with:
           github-token: ${{ github.token }}
