@@ -145,6 +145,28 @@ Sesion: <motor>/<id>
 
 Los trailers se leen en los párrafos finales del mensaje, aunque haya una línea en blanco antes de `Co-Authored-By`.
 
+**El testigo del turno: apagado** (guillem-olalla/AI-Brain#6). Si una sesión de AI-Brain ha tomado la issue con `scripts/turno.py`, sus commits llevan su número de turno, una línea por issue:
+
+```text
+Testigo: guillem-olalla/AI-Brain#6 3
+Testigo: guillem-olalla/AI-Brain#61 1
+```
+
+- El testigo del PR para una issue es el mayor de todos sus commits. Vale si es el último que se ha dado para esa issue; si otra sesión la tomó después, se rechaza, y quien la tenga puede seguir el mismo PR con un commit que lleve el suyo.
+- No se mira la hora: un turno vencido o soltado que nadie ha tomado después vale, así que un PR puede esperar días a un «Approve».
+- Un PR sin testigo nunca se bloquea. Si tiene commits de un agente, se dice.
+- El último testigo se lee de la rama `reclamaciones/<n>` de AI-Brain con el `GITHUB_TOKEN` del job. AI-Brain es privado, así que en los demás repos solo se comprueba el formato, y el resumen lo dice. No se usa ningún secreto.
+- El check es la foto del momento en que corre: que otra sesión tome la issue después no lo relanza.
+
+Se enciende en quien llama al workflow, en un SHA que ya traiga este input:
+
+```yaml
+  pr-con-issue:
+    uses: guillem-olalla/revisor-action/.github/workflows/pr-con-issue.yml@<sha>
+    with:
+      testigo: aviso        # lo dice y no bloquea; `obligatorio` bloquea; sin esta línea, apagado
+```
+
 **Piezas:**
 - `pr_con_issue.py`: la lógica, en funciones puras, con su gate test `test_pr_con_issue.py`, que corre en Linux y Windows;
 - `pr-con-issue/action.yml`: la composite action;
@@ -208,7 +230,7 @@ Los hallazgos llevan repo, sha, autor, fecha y motivos; nunca mensajes de commit
 
 ```bash
 python3 test_revisor.py       # gate test: determinista, sin red, menos de 1 s
-python3 test_pr_con_issue.py  # gate test del check de la AI-Brain#55 y del relevo (AI-Brain#173)
+python3 test_pr_con_issue.py  # gate test del check de la AI-Brain#55 y del relevo (AI-Brain#173), y del testigo (AI-Brain#6)
 python3 test_sin_registro.py  # núcleo del detector sin-registro (AI-Brain#60)
 python3 test_fusionador.py    # fusionador en serie (AI-Brain#59)
 ```

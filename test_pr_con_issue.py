@@ -1,19 +1,24 @@
-"""Gate test de pr_con_issue.py: determinista, sin red, menos de 1 s.
+"""Gate test de pr_con_issue.py: determinista, sin red, unos segundos (las mutaciones del testigo lo corren varias veces).
 
     python3 test_pr_con_issue.py
 """
+import contextlib
+import io
 import unittest
 
 import json
 import os
 import re
+import subprocess
+import sys
 import tempfile
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
 import pr_con_issue
 from pr_con_issue import (CAMPOS_RELEVO, PLANTILLA, errores_commit, errores_relevo, informe, issues_citadas,
-                          issues_enlazadas, trailers, validar)
+                          issues_enlazadas, lector_de_testigos, revisar_testigos, testigo_de_evento, trailers, validar)
 
 BIEN = """Asunto del commit
 
@@ -281,6 +286,207 @@ class Informe(unittest.TestCase):
                         mock.patch.object(pr_con_issue, "commits_del_pr", return_value=[commit(BIEN)]):
                     self.assertEqual(pr_con_issue.main(), codigo)
                 self.assertEqual("## Relevo" in resumen.read_text(encoding="utf-8"), bool(codigo))
+
+
+# ---------- testigo del turno (AI-Brain#6) ----------
+
+def con_testigo(*lineas, base=BIEN):
+    return commit(base.replace("Actor:", "".join(f"Testigo: {l}\n" for l in lineas) + "Actor:", 1))
+
+
+T6 = "guillem-olalla/AI-Brain#6"
+T61 = "guillem-olalla/AI-Brain#61"
+
+
+class Testigo(unittest.TestCase):
+    def mira(self, commits, **dados):
+        return revisar_testigos(commits, lambda n: dados.get(f"n{n}"))
+
+    def test_vigente_pasa(self):
+        self.assertEqual(self.mira([con_testigo(f"{T6} 3")], n6=3)[0], [])
+
+    def test_caducado_se_rechaza_y_dice_como_seguir(self):
+        errores, _ = self.mira([con_testigo(f"{T6} 1")], n6=2)
+        self.assertEqual(len(errores), 1)
+        self.assertIn("lleva el testigo 1 y el último es el 2", errores[0])
+        self.assertIn(f"«Testigo: {T6} 2»", errores[0])
+
+    def test_uno_que_no_se_ha_dado_se_rechaza(self):
+        self.assertIn("el último que se ha dado es el 2", self.mira([con_testigo(f"{T6} 3")], n6=2)[0][0])
+        self.assertIn("nadie ha tomado esa issue", self.mira([con_testigo(f"{T6} 1")])[0][0])
+
+    def test_el_del_pr_es_el_mayor_de_sus_commits(self):
+        # Quien toma la issue después sigue el mismo PR con un commit suyo, aunque sea un merge.
+        viejo, nuevo = con_testigo(f"{T6} 1"), con_testigo(f"{T6} 2")
+        for commits in ([viejo, nuevo], [nuevo, viejo], [viejo, {**nuevo, "padres": 2}]):
+            with self.subTest(commits=commits):
+                self.assertEqual(self.mira(commits, n6=2)[0], [])
+                self.assertEqual(len(self.mira(commits, n6=3)[0]), 1)
+
+    def test_diez_es_mayor_que_nueve(self):
+        self.assertEqual(self.mira([con_testigo(f"{T6} 9"), con_testigo(f"{T6} 10")], n6=10)[0], [])
+
+    def test_varias_issues_cada_una_con_el_suyo(self):
+        c = con_testigo(f"{T6} 3", f"{T61} 1")
+        self.assertEqual(errores_commit(c["sha"], c["mensaje"]), [])
+        self.assertEqual(self.mira([c], n6=3, n61=1)[0], [])
+        errores, _ = self.mira([c], n6=3, n61=2)
+        self.assertEqual(len(errores), 1)
+        self.assertTrue(errores[0].startswith(f"{T61}:"))
+
+    def test_gramatica(self):
+        for malo in ("3", "#6 3", f"{T6}", f"{T6} 0", f"{T6} 03", f"{T6} tres", f"{T6} 3 4", f"{T6}#3", f"{T6} 1234567890"):
+            with self.subTest(malo=malo):
+                errores, _ = revisar_testigos([con_testigo(malo)])
+                self.assertEqual(errores, ["aaaaaaa: Testigo no cumple la gramática guillem-olalla/AI-Brain#<n> <número>"])
+
+    def test_sin_testigo_no_se_bloquea_a_nadie(self):
+        self.assertEqual(self.mira([commit(PERSONA)], n7=4), ([], []))
+        errores, notas = self.mira([commit(BIEN)], n55=4)
+        self.assertEqual(errores, [])
+        self.assertIn("ninguno lleva Testigo", notas[0])
+
+    def test_si_no_se_puede_leer_no_se_da_por_bueno(self):
+        errores, _ = self.mira([con_testigo(f"{T6} 1")], n6="HTTP 502")
+        self.assertIn("no se ha podido comprobar el testigo (HTTP 502)", errores[0])
+
+    def test_en_otro_repo_solo_el_formato_y_se_dice(self):
+        errores, notas = revisar_testigos([con_testigo(f"{T6} 1")])
+        self.assertEqual(errores, [])
+        self.assertIn("no se puede comprobar en este repo", notas[0])
+
+    def test_no_se_mira_la_hora(self):
+        # Venció hace años o la soltó: el testigo de la punta es el mismo, y con eso basta.
+        for accion in ("reclamada", "renovada", "liberada"):
+            ev = {"accion": accion, "issue": 6, "quien": "codex/1", "testigo": 3, "hasta": 1}
+            self.assertEqual(testigo_de_evento(f"{accion} #6 testigo 3\n\n{json.dumps(ev)}\n"), 3)
+
+    def test_leer_la_rama_del_turno(self):
+        ref = "x/repos/guillem-olalla/AI-Brain/git/ref/heads/reclamaciones/6"
+        con = "x/repos/guillem-olalla/AI-Brain/git/commits/abc"
+        punta = {ref: {"object": {"sha": "abc"}}}
+
+        def http(codigo):
+            return urllib.error.HTTPError("u", codigo, "m", {}, None)
+        casos = [({**punta, con: {"message": 'a\n\n{"testigo": 3}\n'}}, 3), ({ref: http(404)}, None), ({ref: http(403)}, "HTTP 403"),
+                 ({ref: urllib.error.URLError("dato")}, "URLError"), ({**punta, con: http(404)}, "HTTP 404"),
+                 ({**punta, con: TimeoutError()}, "TimeoutError")]
+        casos += [({**punta, con: {"message": m}}, "su rama no tiene un turno que se entienda")
+                  for m in ("", "a\n\nb", "a\n\n[]", 'a\n\n{"testigo": 0}', 'a\n\n{"testigo": true}', 'a\n\n{}')]
+        for respuestas, esperado in casos:
+            def pedir(url, token):
+                if isinstance(respuestas[url], Exception):
+                    raise respuestas[url]
+                return respuestas[url]
+            with self.subTest(esperado=esperado), mock.patch.object(pr_con_issue, "pedir", pedir):
+                self.assertEqual(lector_de_testigos("x", "t")(6), esperado)
+
+
+class ModoDelTestigo(unittest.TestCase):
+    """main() con el evento y la red falsos: qué hace cada modo."""
+
+    def corre(self, commits, modo=None, repo=AB, dado=None):
+        pedidas = []
+
+        def pedir(url, token):
+            pedidas.append(url.split("/repos/")[1])
+            if "/pulls/" in url:
+                return [{"sha": c["sha"], "commit": {"message": c["mensaje"]}, "parents": [{}] * c["padres"]} for c in commits]
+            if "/git/ref/" in url:
+                if dado is None:
+                    raise urllib.error.HTTPError(url, 404, "m", {}, None)
+                return {"object": {"sha": "abc"}}
+            return {"message": f'x\n\n{{"testigo": {dado}}}'}
+        with tempfile.TemporaryDirectory() as t:
+            evento = Path(t) / "evento.json"
+            evento.write_text(json.dumps({"pull_request": {"number": 4, "title": "x", "body": CUERPO}}), encoding="utf-8")
+            entorno = {"GITHUB_EVENT_PATH": str(evento), "GITHUB_REPOSITORY": repo, "GITHUB_TOKEN": "x", "ISSUES_TOKEN": "",
+                       "GITHUB_STEP_SUMMARY": "", **({} if modo is None else {"TESTIGO_MODO": modo})}
+            with mock.patch.dict(os.environ, entorno), mock.patch.object(pr_con_issue, "pedir", pedir), \
+                    contextlib.redirect_stdout(io.StringIO()) as salida:
+                if modo is None:
+                    os.environ.pop("TESTIGO_MODO", None)
+                codigo = pr_con_issue.main()
+        return codigo, salida.getvalue(), pedidas
+
+    def test_apagado_decide_pide_y_escribe_lo_mismo_que_hoy(self):
+        hoy = ("PR #4 de guillem-olalla/AI-Brain: 1 commits revisados.\n"
+               "- todo en orden: issue citada, relevo completo y trailers Issue, Actor y Sesion\n"
+               "- que la issue exista y esté abierta: sin comprobar hasta la S2 (token de la GitHub App, guillem-olalla/AI-Brain#23)\n")
+        for modo in (None, ""):
+            for c in (commit(BIEN), con_testigo(f"{T6} 1"), con_testigo("cualquier cosa")):
+                with self.subTest(modo=modo, c=c["mensaje"][:60]):
+                    self.assertEqual(self.corre([c], modo, dado=2),
+                                     (0, hoy, ["guillem-olalla/AI-Brain/pulls/4/commits?per_page=100&page=1"]))
+
+    def test_aviso_lo_dice_y_no_bloquea(self):
+        for c, dado in ((con_testigo(f"{T6} 1"), 2), (con_testigo("cualquier cosa"), 2), (con_testigo(f"{T6} 1"), None)):
+            with self.subTest(dado=dado):
+                codigo, texto, _ = self.corre([c], "aviso", dado=dado)
+                self.assertEqual(codigo, 0)
+                self.assertIn("::warning title=Testigo::", texto)
+                self.assertIn("- testigo: AVISO, no bloquea:", texto)
+
+    def test_obligatorio(self):
+        self.assertEqual(self.corre([con_testigo(f"{T6} 2")], "obligatorio", dado=2)[0], 0)
+        codigo, texto, _ = self.corre([con_testigo(f"{T6} 1")], "obligatorio", dado=2)
+        self.assertEqual(codigo, 1)
+        self.assertNotIn("todo en orden", texto)
+        self.assertEqual(self.corre([commit(PERSONA)], "obligatorio", dado=2)[0], 0)
+        self.assertEqual(self.corre([commit(BIEN)], "obligatorio", dado=2)[0], 0, "un agente sin testigo: solo se avisa")
+
+    def test_fuera_de_ai_brain_no_se_pide_nada_mas(self):
+        codigo, texto, pedidas = self.corre([con_testigo(f"{T6} 1")], "obligatorio", repo=ATLAS, dado=2)
+        self.assertEqual((codigo, len(pedidas)), (0, 1))
+        self.assertIn("no se puede comprobar en este repo", texto)
+
+    def test_un_modo_mal_escrito_falla_y_no_se_toma_por_apagado(self):
+        for modo in ("Aviso", "si", "off"):
+            codigo, texto, pedidas = self.corre([commit(BIEN)], modo)
+            self.assertEqual((codigo, pedidas), (1, []))
+            self.assertIn("solo admite", texto)
+
+    def test_el_workflow_lo_deja_apagado_y_lo_pasa_a_la_action(self):
+        aqui = Path(__file__).parent
+        action = (aqui / "pr-con-issue" / "action.yml").read_text(encoding="utf-8")
+        flujo = (aqui / ".github" / "workflows" / "pr-con-issue.yml").read_text(encoding="utf-8")
+        self.assertRegex(action, r'(?s)\n  testigo:\n    description: [^\n]+\n    required: false\n    default: ""\n')
+        self.assertIn("TESTIGO_MODO: ${{ inputs.testigo }}", action)
+        self.assertRegex(flujo, r'(?s)\n      testigo:\n        description: [^\n]+\n        type: string\n        required: false\n        default: ""\n')
+        self.assertIn("testigo: ${{ inputs.testigo }}", flujo)
+
+
+@unittest.skipIf(os.environ.get("MUTANTE"), "dentro de una mutación")
+class MutacionesDelTestigo(unittest.TestCase):
+    """Cada control del testigo, roto a propósito, tumba al menos un test."""
+
+    CASOS = {
+        "un testigo caducado pasa": ("elif suyo < dado:", "elif False:"),
+        "un testigo inventado pasa": ("elif suyo > dado:", "elif False:"),
+        "una issue sin tomar pasa": ("elif dado is None:", "elif dado is None and False:"),
+        "lo que no se puede leer pasa": ("if isinstance(dado, str):", "if False:"),
+        "cuenta el primer testigo y no el mayor": ("testigos[n] = max(testigos.get(n, 0), int(m.group(2)))",
+                                                    "testigos.setdefault(n, int(m.group(2)))"),
+        "el aviso bloquea": ('if modo == "obligatorio":', "if modo:"),
+        "obligatorio no bloquea": ('if modo == "obligatorio":', "if False:"),
+        "encendido por defecto": ("    if modo:\n", "    if True:\n"),
+        "un modo mal escrito se toma por apagado": ("if modo not in MODOS_TESTIGO:", "if False:"),
+        "pide AI-Brain desde otro repo": ("lector_de_testigos(api, token) if es_ai_brain(repo) else None", "lector_de_testigos(api, token)"),
+        "un 403 como si no se hubiera tomado": ("return None if e.code == 404 else", "return None if e.code else"),
+    }
+
+    def test_cada_control_roto_tumba_su_test(self):
+        aqui = Path(__file__).parent
+        original = (aqui / "pr_con_issue.py").read_text(encoding="utf-8")
+        for nombre, (antes, despues) in self.CASOS.items():
+            with self.subTest(nombre), tempfile.TemporaryDirectory() as t:
+                self.assertEqual(original.count(antes), 1, "la mutación ya no casa con pr_con_issue.py")
+                (Path(t) / "pr_con_issue.py").write_text(original.replace(antes, despues), encoding="utf-8")
+                (Path(t) / "test_pr_con_issue.py").write_text(Path(__file__).read_text(encoding="utf-8"), encoding="utf-8")
+                x = subprocess.run([sys.executable, "test_pr_con_issue.py", "Testigo", "ModoDelTestigo"], cwd=t, text=True,
+                                   encoding="utf-8", capture_output=True, env={**os.environ, "MUTANTE": "1", "PYTHONIOENCODING": "utf-8"})
+                rotos = re.findall(r"^(?:FAIL|ERROR): (\w+)", x.stderr, re.MULTILINE)
+                self.assertTrue(set(rotos) - {"test_el_workflow_lo_deja_apagado_y_lo_pasa_a_la_action"}, "ningún test lo nota")
 
 
 if __name__ == "__main__":
