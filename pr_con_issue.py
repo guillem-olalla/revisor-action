@@ -1,4 +1,5 @@
-"""Check "PR con issue" (guillem-olalla/AI-Brain#55, paso 1.3 de la F1) y relevo exigido (AI-Brain#173).
+"""Check "PR con issue" (guillem-olalla/AI-Brain#55, paso 1.3 de la F1), relevo exigido (AI-Brain#173) y, si se
+enciende, el testigo del turno (AI-Brain#6).
 
 Falla si el PR no cita una issue de AI-Brain como guillem-olalla/AI-Brain#n o si algún commit del
 PR (salvo los de merge) no lleva los trailers Issue, Actor y Sesion con la gramática aprobada. En el
@@ -21,11 +22,24 @@ Que la issue exista y esté abierta se comprueba solo si llega ISSUES_TOKEN: dec
 2026-12-09, se activa en la S2 con el token de la GitHub App (AI-Brain#23). Hasta entonces el
 informe dice que no se ha comprobado.
 
-La lógica son funciones puras (validar, errores_relevo, trailers, issues_citadas); main() solo lee el evento,
-pide los commits y, con token, el estado de las issues, con la librería estándar.
+El testigo (AI-Brain#6) es el número de turno que da `scripts/turno.py tomar <n>` de AI-Brain y va en los commits:
+`Testigo: guillem-olalla/AI-Brain#6 3`, una línea por issue y las que hagan falta por commit. Reglas:
+  - el testigo del PR para una issue es el mayor de todos sus commits, también los de merge: así quien toma la issue
+    después puede seguir el mismo PR con un commit suyo;
+  - vale si es el último que se ha dado para esa issue. No se mira la hora: si el plazo venció o la sesión la soltó y
+    nadie la ha tomado después, pasa. Un PR puede esperar días al OK de Guillem sin quedar bloqueado por eso;
+  - si hay uno posterior, otra sesión tomó la issue y se rechaza. También uno mayor que el último, que no existe;
+  - un PR sin testigo nunca se bloquea: las personas y los chats no lo llevan. Si es de un agente, se avisa.
+TESTIGO_MODO lo enciende: vacío, apagado, y el check decide, pide y escribe lo mismo que sin esto; `aviso`, lo dice y no
+bloquea; `obligatorio`, bloquea. El último testigo se lee de la rama reclamaciones/<n> de AI-Brain con el GITHUB_TOKEN, que
+fuera de AI-Brain no la puede leer (es privado): en los demás repos solo se comprueba el formato, y se dice.
+El check es la foto del momento en que corre: que otra sesión tome la issue después no lo relanza.
+
+La lógica son funciones puras (validar, errores_relevo, revisar_testigos, trailers, issues_citadas); main() solo lee
+el evento, pide los commits y, con token, el estado de las issues, con la librería estándar.
 
     python3 pr_con_issue.py        (en Actions: GITHUB_EVENT_PATH, GITHUB_REPOSITORY, GITHUB_TOKEN
-                                    y, desde la S2, ISSUES_TOKEN)
+                                    y, desde la S2, ISSUES_TOKEN; TESTIGO_MODO, opcional)
 """
 import json
 import os
@@ -300,14 +314,71 @@ def validar(titulo, cuerpo, repo, commits, estado=None):
     return errores
 
 
-def informe(numero, repo, n_commits, errores, faltas_relevo, comprobadas):
-    """El texto del job. Con faltas en el relevo, da la plantilla lista para copiar."""
+# ---------- testigo del turno (AI-Brain#6) ----------
+
+MODOS_TESTIGO = ("", "aviso", "obligatorio")
+TESTIGO = re.compile(r"^guillem-olalla/AI-Brain#([1-9][0-9]*) ([1-9][0-9]{0,8})$")
+
+
+def testigos_del_pr(commits):
+    """({issue: mayor testigo del PR}, [errores de formato]), de todos los commits, también los de merge."""
+    testigos, errores = {}, []
+    for c in commits:
+        for valor in trailers(c["mensaje"]).get("testigo", []):
+            m = TESTIGO.match(valor)
+            if m:
+                n = int(m.group(1))
+                testigos[n] = max(testigos.get(n, 0), int(m.group(2)))
+            else:
+                errores.append(f"{c['sha'][:7]}: Testigo no cumple la gramática guillem-olalla/AI-Brain#<n> <número>")
+    return testigos, errores
+
+
+def testigo_de_evento(mensaje):
+    """El testigo del evento que escribe scripts/reclamar.py de AI-Brain: el JSON tras la primera línea en blanco."""
+    testigo = json.loads((mensaje or "").split("\n\n", 1)[-1])["testigo"]
+    if type(testigo) is not int or testigo < 1:
+        raise ValueError("testigo no válido")
+    return testigo
+
+
+def revisar_testigos(commits, ultimo=None):
+    """(errores, notas). ultimo(n) -> el último testigo dado para la issue, None si no se ha tomado nunca, o el texto
+    de por qué no se ha podido leer. Sin `ultimo`, solo el formato. Las notas nunca bloquean."""
+    testigos, errores = testigos_del_pr(commits)
+    notas = []
+    for n, suyo in sorted(testigos.items()):
+        issue = f"{AI_BRAIN}#{n}"
+        if ultimo is None:
+            notas.append(f"{issue}: lleva el testigo {suyo}; que sea el último no se puede comprobar en este repo")
+            continue
+        dado = ultimo(n)
+        if isinstance(dado, str):
+            errores.append(f"{issue}: no se ha podido comprobar el testigo ({dado}); relanza el check")
+        elif dado is None:
+            errores.append(f"{issue}: el PR lleva el testigo {suyo} y nadie ha tomado esa issue")
+        elif suyo < dado:
+            errores.append(f"{issue}: el PR lleva el testigo {suyo} y el último es el {dado}: otra sesión tomó la issue después. "
+                           f"Quien la tenga puede seguir este PR con un commit que lleve «Testigo: {issue} {dado}»")
+        elif suyo > dado:
+            errores.append(f"{issue}: el PR lleva el testigo {suyo} y el último que se ha dado es el {dado}")
+        else:
+            notas.append(f"{issue}: el testigo {suyo} es el último")
+    de_agente = {issue_de_commit(c["mensaje"]) for c in commits
+                 if any(a.startswith("agente/") for a in trailers(c["mensaje"]).get("actor", []))}
+    notas += [f"{AI_BRAIN}#{n}: hay commits de un agente y ninguno lleva Testigo" for n in sorted(de_agente - {None} - set(testigos))]
+    return errores, notas
+
+
+def informe(numero, repo, n_commits, errores, faltas_relevo, comprobadas, testigos=()):
+    """El texto del job. Con faltas en el relevo, da la plantilla lista para copiar. `testigos`: líneas que no bloquean."""
     lineas = [f"PR #{numero} de {repo}: {n_commits} commits revisados."]
     lineas += [f"- {e}" for e in errores + faltas_relevo] or [
         "- todo en orden: issue citada, relevo completo y trailers Issue, Actor y Sesion"]
     if not comprobadas:
         lineas.append("- que la issue exista y esté abierta: sin comprobar hasta la S2 "
                       "(token de la GitHub App, guillem-olalla/AI-Brain#23)")
+    lineas += [f"- testigo: {t}" for t in testigos]
     if faltas_relevo:
         lineas += ["", "Edita la descripción del PR (el check se relanza solo) con esta plantilla y rellena cada <hueco>:",
                    "", "```markdown", *PLANTILLA.rstrip("\n").split("\n"), "```"]
@@ -352,7 +423,29 @@ def comprobador(api, token):
     return estado
 
 
+def lector_de_testigos(api, token):
+    """ultimo(n) para revisar_testigos: la punta de la rama reclamaciones/<n> de AI-Brain."""
+    def ultimo(n):
+        try:
+            ref = pedir(f"{api}/repos/{AI_BRAIN}/git/ref/heads/reclamaciones/{n}", token)
+        except OSError as e:                           # HTTPError también lo es
+            if isinstance(e, urllib.error.HTTPError):
+                return None if e.code == 404 else f"HTTP {e.code}"
+            return type(e).__name__
+        try:
+            return testigo_de_evento(pedir(f"{api}/repos/{AI_BRAIN}/git/commits/{ref['object']['sha']}", token)["message"])
+        except OSError as e:                           # HTTPError también lo es
+            return f"HTTP {e.code}" if isinstance(e, urllib.error.HTTPError) else type(e).__name__
+        except (ValueError, KeyError, TypeError):
+            return "su rama no tiene un turno que se entienda"
+    return ultimo
+
+
 def main():
+    modo = os.environ.get("TESTIGO_MODO", "")
+    if modo not in MODOS_TESTIGO:
+        print(f"::error::el input `testigo` solo admite vacío, aviso u obligatorio, y vale {modo[:20]!r}")
+        return 1
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
         evento = json.load(f)
     pr = evento["pull_request"]
@@ -364,7 +457,16 @@ def main():
     estado = comprobador(api, token_issues) if token_issues else None
     errores = validar(pr.get("title"), pr.get("body"), repo, commits, estado)
     faltas = errores_relevo(pr.get("title"), pr.get("body"), repo)
-    texto = informe(pr["number"], repo, len(commits), errores, faltas, estado is not None)
+    notas = []
+    if modo:
+        mal, notas = revisar_testigos(commits, lector_de_testigos(api, token) if es_ai_brain(repo) else None)
+        if modo == "obligatorio":
+            errores += [f"testigo: {e}" for e in mal]
+        else:
+            notas = [f"AVISO, no bloquea: {e}" for e in mal] + notas
+            for e in mal:
+                print(f"::warning title=Testigo::{e}")
+    texto = informe(pr["number"], repo, len(commits), errores, faltas, estado is not None, notas)
     print(texto)
     resumen = os.environ.get("GITHUB_STEP_SUMMARY")
     if resumen:

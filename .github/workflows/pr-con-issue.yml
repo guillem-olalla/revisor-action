@@ -8,10 +8,19 @@
 # Hasta la S2 valida solo el formato: la cita de la issue, el relevo y los trailers. Que la issue exista y
 # este abierta se activa con el token de la GitHub App (AI-Brain#23): un paso que lo genere y lo
 # pase en issues-token. No usa ningun secreto de los repos consumidores.
+#
+# El testigo del turno (AI-Brain#6) entra apagado: sin `with: testigo:` en quien lo llama, el check hace lo
+# mismo que sin el. Las reglas, en la cabecera de pr_con_issue.py.
 name: pr-con-issue
 
 on:
   workflow_call:
+    inputs:
+      testigo:
+        description: El testigo del turno de la issue (AI-Brain#6). Vacio = apagado; aviso = lo dice y no bloquea; obligatorio = bloquea.
+        type: string
+        required: false
+        default: ""
 
 jobs:
   validar:
@@ -24,3 +33,4 @@ jobs:
       - uses: guillem-olalla/revisor-action/pr-con-issue@0ca14a8ee252c50ded3b5f86e92665f739458686
         with:
           github-token: ${{ github.token }}
+          testigo: ${{ inputs.testigo }}
