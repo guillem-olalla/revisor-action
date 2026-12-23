@@ -30,7 +30,7 @@ jobs:
     steps:
       # El SHA del commit que trae pr_con_issue.py y pr-con-issue/. Si cambian, se sube aqui en el mismo
       # PR, en un commit posterior: test.yml falla si el codigo de la rama no es el de este SHA.
-      - uses: guillem-olalla/revisor-action/pr-con-issue@0ca14a8ee252c50ded3b5f86e92665f739458686
+      - uses: guillem-olalla/revisor-action/pr-con-issue@1a506b5e318ad82510a79c97448c403ba57bc194
         with:
           github-token: ${{ github.token }}
           testigo: ${{ inputs.testigo }}
