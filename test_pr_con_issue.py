@@ -361,6 +361,23 @@ class Testigo(unittest.TestCase):
             ev = {"accion": accion, "issue": 6, "quien": "codex/1", "testigo": 3, "hasta": 1}
             self.assertEqual(testigo_de_evento(f"{accion} #6 testigo 3\n\n{json.dumps(ev)}\n"), 3)
 
+    def test_evento_con_saltos_de_windows(self):
+        # Ramas reclamaciones/** guardadas desde Windows antes de AI-Brain#253 llevan \r\n (AI-Brain#254).
+        for accion in ("reclamada", "renovada", "liberada"):
+            ev = {"accion": accion, "issue": 6, "quien": "codex/1", "testigo": 3, "hasta": 1}
+            with self.subTest(accion=accion):
+                self.assertEqual(testigo_de_evento(f"{accion} #6 testigo 3\r\n\r\n{json.dumps(ev)}\r\n"), 3)
+        with self.assertRaises(ValueError):
+            testigo_de_evento('{"testigo": 3}')
+        ref = "x/repos/guillem-olalla/AI-Brain/git/ref/heads/reclamaciones/6"
+        con = "x/repos/guillem-olalla/AI-Brain/git/commits/abc"
+        respuestas = {
+            ref: {"object": {"sha": "abc"}},
+            con: {"message": 'reclamada #6 testigo 3\r\n\r\n{"accion": "reclamada", "testigo": 3}\r\n'},
+        }
+        with mock.patch.object(pr_con_issue, "pedir", lambda url, token: respuestas[url]):
+            self.assertEqual(lector_de_testigos("x", "t")(6), 3)
+
     def test_leer_la_rama_del_turno(self):
         ref = "x/repos/guillem-olalla/AI-Brain/git/ref/heads/reclamaciones/6"
         con = "x/repos/guillem-olalla/AI-Brain/git/commits/abc"
@@ -473,6 +490,8 @@ class MutacionesDelTestigo(unittest.TestCase):
         "un modo mal escrito se toma por apagado": ("if modo not in MODOS_TESTIGO:", "if False:"),
         "pide AI-Brain desde otro repo": ("lector_de_testigos(api, token) if es_ai_brain(repo) else None", "lector_de_testigos(api, token)"),
         "un 403 como si no se hubiera tomado": ("return None if e.code == 404 else", "return None if e.code else"),
+        "no lee un evento con CRLF": ('partes = (mensaje or "").replace("\\r\\n", "\\n").split("\\n\\n", 1)',
+                                      'partes = (mensaje or "").split("\\n\\n", 1)'),
     }
 
     def test_cada_control_roto_tumba_su_test(self):
