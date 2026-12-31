@@ -1,33 +1,34 @@
 """Fusionador en serie (guillem-olalla/AI-Brain#59, paso 1.14 de la F1): la decisión, sin red.
 
 Regla de fusión: ADR 2026-12-14-fusion-automatica-por-riesgo de AI-Brain (#125), con el OK del riesgo alto del
-ADR 2026-12-14-identidad-de-agentes-y-ok-por-revision (#132). Nadie pulsa «Merge»: la fusión la hace la fusión
-automática de GitHub con merge commit, y el fusionador solo ordena la cola.
+ADR 2026-12-14-identidad-de-agentes-y-ok-por-revision (#132) y las decisiones de Guillem del 2026-12-31 en la #59:
+cada PR se prueba junto con el `main` de ese momento y su rama no se toca, para que su «Approve» siga valiendo.
+Nadie pulsa «Merge»: la sesión activa la fusión automática de GitHub al abrir el PR, y el PR espera al check
+`en serie`, que se pone en verde solo al PR al que le toca.
 
-Cada pasada decide una sola acción sobre la cola de PR marcados para fusionar (etiqueta `fusionar` por
-defecto), del más antiguo al más nuevo, y no pasa al siguiente mientras el primero no esté resuelto:
+La cola son los PR con la fusión automática activa, del más antiguo al más nuevo. Cada pasada decide una sola acción:
 
-  - rechazar (con motivo, para comentarlo y quitar la etiqueta): un check obligatorio falla, hay conflicto
-    con `main`, es borrador, va a otra rama o no cita una issue de AI-Brain que exista y esté abierta. Esa
-    comprobación es del fusionador y del detector, no del check por PR (decisión del 2026-12-14, AI-Brain#55);
-  - un PR de riesgo alto sin el OK vigente (`ok_de`: un Approve de la cuenta de Guillem, que no es la del
-    autor, sobre el sha de cabeza) no se toca y no bloquea la cola: sale en `en_espera`;
-  - actualizar: la rama no contiene el `main` de ahora. Se actualiza con la API y, como lo hace el token de
-    una GitHub App y no el GITHUB_TOKEN, los checks vuelven a correr sobre el sha nuevo;
-  - fusion_automatica: al día con `main` y sin checks obligatorios en rojo. Se activa la fusión automática
-    con `mergeMethod: MERGE` y `expectedHeadOid` = ese sha: GitHub fusiona cuando todo está en verde y, si
-    la rama cambia entre medias, no fusiona algo sin revisar;
-  - esperar: la fusión automática ya está activa y falta algún check, o no ha terminado.
+  - probar: el primero que está listo. El workflow junta ese sha con `main`, repite los checks y, si pasan, publica
+    `en serie` en verde sobre ese sha: GitHub fusiona. Si fallan, lo publica en rojo y comenta el motivo;
+  - rechazar (con motivo, para publicarlo en rojo y comentarlo): tiene conflictos con `main` o no cita una issue de
+    AI-Brain que exista y esté abierta. Esa comprobación es del fusionador y del detector, no del check por PR
+    (decisión del 2026-12-14, AI-Brain#55);
+  - nada: no hay ninguno listo.
 
-La cola de fusión de GitHub no se usa (cuerpo de la #59). `siguiente`, `riesgo_de`, `riesgo_de_issue` y `ok_de`
-son puras;
-`pr_de_api` traduce las respuestas REST. El workflow que lo ejecuta espera a la App (AI-Brain#23).
+Un PR que todavía no está listo no bloquea la cola: sale en `en_espera` con su motivo. Es un borrador, va a otra
+rama, ya tiene `en serie` en rojo en ese sha (un push nuevo lo devuelve a la cola), otro check obligatorio falla o no
+ha terminado, o es de riesgo alto sin el OK vigente (`ok_de`: un Approve de la cuenta de Guillem, que no es la del
+autor, sobre el sha de cabeza).
+
+La cola de fusión de GitHub no se usa: solo la tienen los repos de organizaciones. `siguiente`, `riesgo_de`,
+`riesgo_de_issue` y `ok_de` son puras; `pr_de_api` traduce las respuestas REST. Lo ejecutará el workflow de AI-Brain,
+el único repo con fusionador (decisión 2A).
 """
 import re
 
 from pr_con_issue import issues_citadas
 
-ETIQUETA = "fusionar"
+EN_SERIE = "en serie"  # el check que publica el fusionador: nunca se espera a sí mismo
 EXITOS = {"success", "neutral", "skipped"}
 NIVELES = ("bajo", "medio", "alto")
 RIESGO_EN_ISSUE = re.compile(r"^\s*-\s*\*\*Riesgo:\*\*\s*(bajo|medio|alto)\b", re.IGNORECASE | re.MULTILINE)
@@ -100,76 +101,89 @@ def ok_de(revisiones, head_sha, aprobadores, autor=None):
     return any(r.get("state") == "APPROVED" and r.get("commit_id") == head_sha for r in ultima.values())
 
 
-def pr_de_api(pr, comparacion, check_runs, estados=(), riesgo="alto", ok=False):
+def pr_de_api(pr, check_runs, estados=(), riesgo="alto", ok=False):
     """Un PR en la forma de `siguiente`.
 
-    pr: GET /repos/{r}/pulls/{n}. comparacion: GET /repos/{r}/compare/{base}...{head_sha}.
-    check_runs: la lista `check_runs` de GET /repos/{r}/commits/{head_sha}/check-runs.
+    pr: GET /repos/{r}/pulls/{n}.
+    check_runs: la lista `check_runs` de GET /repos/{r}/commits/{head_sha}/check-runs. Si un check corrió varias
+    veces sobre ese sha, cuenta la última (la de `id` más alto), venga en el orden que venga.
     estados: la lista `statuses` de GET /repos/{r}/commits/{head_sha}/status (checks por estado de commit).
     riesgo: el de `riesgo_de`; ok: el de `ok_de`."""
     checks = {}
-    for c in check_runs:
+    for c in sorted(check_runs, key=lambda c: c.get("id", 0)):
         checks[c["name"]] = c.get("conclusion") if c.get("status") == "completed" else "pendiente"
     for s in estados:
         checks.setdefault(s["context"], {"success": "success", "pending": "pendiente"}.get(s["state"], s["state"]))
     return {"number": pr["number"], "title": pr.get("title"), "body": pr.get("body"), "draft": pr.get("draft", False),
             "base": pr["base"]["ref"], "head_sha": pr["head"]["sha"],
-            "etiquetas": [e["name"] for e in pr.get("labels", [])],
-            "conflicto": pr.get("mergeable") is False,
-            "al_dia": comparacion.get("behind_by", 1) == 0, "checks": checks,
+            "conflicto": pr.get("mergeable") is False, "checks": checks,
             "auto_merge": pr.get("auto_merge") is not None, "riesgo": riesgo, "ok": ok}
 
 
-def motivo_de_rechazo(repo, pr, rama, requeridos, estado):
+def motivo_para_no_mirarlo(pr, rama):
+    """Lo que saca a un PR de esta pasada, ni para rechazarlo, o None."""
     if pr.get("draft"):
         return "es un borrador"
     if pr["base"] != rama:
         return f"va a {pr['base']}, no a {rama}"
+    if pr["checks"].get(EN_SERIE) not in EXITOS | {None, "pendiente"}:
+        return f"ya tiene «{EN_SERIE}» en rojo: vuelve a la cola con un push nuevo"
+    return None
+
+
+def motivo_de_espera(pr, requeridos):
+    """Lo que le falta a un PR para poder probarlo, o None."""
+    checks = {n: pr["checks"].get(n) or "pendiente" for n in requeridos}
+    fallidos = sorted(n for n, c in checks.items() if c != "pendiente" and c not in EXITOS)
+    if fallidos:
+        return "fallan checks obligatorios: " + ", ".join(fallidos)
+    faltan = sorted(n for n, c in checks.items() if c == "pendiente")
+    if faltan:
+        return "checks sin terminar: " + ", ".join(faltan)
+    if pr.get("riesgo", "alto") == "alto" and not pr.get("ok"):
+        return "riesgo alto sin el OK"
+    return None
+
+
+def motivo_de_la_issue(repo, pr, estado):
     citadas = sorted(issues_citadas(f"{pr.get('title') or ''}\n{pr.get('body') or ''}", repo))
     if not citadas:
         return "no cita una issue de AI-Brain"
     if not any(estado(n) == "abierta" for n in citadas):
         return "ninguna de sus issues de AI-Brain está abierta (" + ", ".join(f"#{n}" for n in citadas) + ")"
-    if pr["conflicto"]:
-        return f"tiene conflictos con {rama}"
-    fallidos = sorted(n for n in requeridos if pr["checks"].get(n) not in (None, "pendiente") and pr["checks"][n] not in EXITOS)
-    if fallidos:
-        return "fallan checks obligatorios: " + ", ".join(fallidos)
     return None
 
 
-def siguiente(repo, prs, requeridos, estado, rama="main", etiqueta=ETIQUETA):
-    """La única acción de esta pasada: {"accion": "fusion_automatica"|"actualizar"|"esperar"|"rechazar"|"nada",
-    "pr": n o None, "motivo": texto, "sha": head_sha (solo en fusion_automatica), "metodo": "MERGE" (ídem),
-    "en_espera": [PR de riesgo alto sin OK, saltados en esta pasada]}.
+def siguiente(repo, prs, requeridos, estado, rama="main"):
+    """La única acción de esta pasada: {"accion": "probar"|"rechazar"|"nada", "pr": n o None, "sha": head_sha o None,
+    "motivo": texto, "en_espera": {n: motivo de cada PR de la cola saltado en esta pasada}}.
 
     prs: PR abiertos en la forma de `pr_de_api` (sin `riesgo`, cuentan como alto y sin OK).
-    requeridos: nombres de los checks obligatorios.
+    requeridos: nombres de los checks obligatorios. `en serie` puede estar o no: no se espera a sí mismo.
     estado(n): 'abierta', 'cerrada', 'no existe'... de cada issue citada. Es obligatorio (AI-Brain#55)."""
     if estado is None:
         raise ValueError("sin el estado de las issues no se fusiona nada (AI-Brain#55)")
+    requeridos = [n for n in requeridos if n != EN_SERIE]
     if not requeridos:
         raise ValueError("sin checks obligatorios no se fusiona nada")
-    cola = sorted((p for p in prs if etiqueta in p["etiquetas"]), key=lambda p: p["number"])
-    en_espera = []
-    for pr in cola:
-        motivo = motivo_de_rechazo(repo, pr, rama, requeridos, estado)
-        if motivo:
-            return {"accion": "rechazar", "pr": pr["number"], "motivo": motivo, "en_espera": en_espera}
-        if pr.get("riesgo", "alto") == "alto" and not pr.get("ok"):
-            en_espera.append(pr["number"])
+    en_espera = {}
+
+    def decide(accion, pr, motivo):
+        return {"accion": accion, "pr": pr["number"] if pr else None, "sha": pr["head_sha"] if pr else None,
+                "motivo": motivo, "en_espera": en_espera}
+
+    for pr in sorted((p for p in prs if p["auto_merge"]), key=lambda p: p["number"]):
+        fuera = motivo_para_no_mirarlo(pr, rama)
+        # El conflicto, antes que los checks: con conflicto, GitHub no los lanza, y el PR esperaría sin decir por qué.
+        if not fuera and pr["conflicto"]:
+            return decide("rechazar", pr, f"tiene conflictos con {rama}")
+        fuera = fuera or motivo_de_espera(pr, requeridos)
+        if fuera:
+            en_espera[pr["number"]] = fuera
             continue
-        if not pr["al_dia"]:
-            return {"accion": "actualizar", "pr": pr["number"], "en_espera": en_espera,
-                    "motivo": f"la rama no contiene el {rama} de ahora"}
-        if not pr.get("auto_merge"):
-            return {"accion": "fusion_automatica", "pr": pr["number"], "sha": pr["head_sha"], "metodo": "MERGE",
-                    "en_espera": en_espera,
-                    "motivo": f"al día con {rama} y sin checks obligatorios en rojo: GitHub fusiona al ponerse en verde"}
-        faltan = sorted(n for n in requeridos if pr["checks"].get(n) in (None, "pendiente"))
-        motivo = ("checks sin terminar: " + ", ".join(faltan)) if faltan else "todo en verde: lo fusiona GitHub"
-        return {"accion": "esperar", "pr": pr["number"], "motivo": motivo, "en_espera": en_espera}
-    if en_espera:
-        return {"accion": "nada", "pr": None, "en_espera": en_espera,
-                "motivo": "solo quedan PR de riesgo alto sin el OK: " + ", ".join(f"#{n}" for n in en_espera)}
-    return {"accion": "nada", "pr": None, "motivo": f"ningún PR con la etiqueta {etiqueta}", "en_espera": []}
+        motivo = motivo_de_la_issue(repo, pr, estado)
+        if motivo:
+            return decide("rechazar", pr, motivo)
+        return decide("probar", pr, f"es el más antiguo que está listo: se prueba junto con {rama}")
+    return decide("nada", None, "ningún PR de la cola está listo" if en_espera
+                  else "ningún PR con la fusión automática activa")
