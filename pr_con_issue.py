@@ -335,8 +335,12 @@ def testigos_del_pr(commits):
 
 
 def testigo_de_evento(mensaje):
-    """El testigo del evento que escribe scripts/reclamar.py de AI-Brain: el JSON tras la primera línea en blanco."""
-    testigo = json.loads((mensaje or "").split("\n\n", 1)[-1])["testigo"]
+    """El testigo del evento que escribe scripts/reclamar.py de AI-Brain: el JSON tras la primera línea en blanco,
+    con \\n o \\r\\n (AI-Brain#247 y AI-Brain#254)."""
+    partes = (mensaje or "").replace("\r\n", "\n").split("\n\n", 1)
+    if len(partes) != 2:
+        raise ValueError("el commit no es un evento de reclamación")
+    testigo = json.loads(partes[1])["testigo"]
     if type(testigo) is not int or testigo < 1:
         raise ValueError("testigo no válido")
     return testigo
